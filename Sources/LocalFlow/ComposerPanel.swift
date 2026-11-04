@@ -187,29 +187,47 @@ class ComposerPanel: ComposerSurface {
         guard drag != nil, let screen else { return }
         drag = nil
         spot = ComposerSpot.dropped(panel.frame, in: screen.visibleFrame)
-        let target = spot.frame(size: size, in: screen.visibleFrame)
-        guard target != panel.frame else { return }
+        panel.glide(to: spot.frame(size: size, in: screen.visibleFrame))
+    }
+}
+
+extension NSWindow {
+    static let snapGlide: TimeInterval = 0.2
+
+    /// Slides to `frame` when a let-go window snaps; jumps there under Reduce Motion.
+    /// `then` runs once it's there.
+    func glide(to frame: NSRect, then done: @escaping @MainActor () -> Void = {}) {
+        guard frame != self.frame else { return done() }
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            return panel.setFrame(target, display: true)
+            setFrame(frame, display: true)
+            return done()
         }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.2
+            context.duration = Self.snapGlide
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrame(target, display: true)
+            animator().setFrame(frame, display: true)
+        } completionHandler: {
+            MainActor.assumeIsolated(done)
         }
     }
 }
 
-/// Where a composer window opens: home until it's dragged, then the top right or home
-/// when let go near one, else where it was let go. That last is kept as a share of the
-/// screen's visible area, so on another display it opens in the same place there.
+/// Where an Ask window (the box or the answer) opens: home until it's dragged, then dead
+/// center, the top right or home when let go near one, else where it was let go. That
+/// last is kept as a share of the screen's visible area, so on another display it opens
+/// in the same place there.
 enum ComposerSpot: Equatable {
     case home
+    /// Dead center of the visible area; a window that grows (an answer) stays centered.
+    case center
     case corner(AgentPlacement.Corner)
     /// The window's top middle, as a share of the visible area's width and height from its bottom left.
     case share(CGPoint)
 
     static func dropped(_ frame: NSRect, in visible: NSRect) -> ComposerSpot {
+        if hypot(frame.midX - visible.midX, frame.midY - visible.midY) <= AgentPlacement.snapDistance {
+            return .center
+        }
         switch AgentPlacement.spot(droppedAt: frame, in: visible) {
         case .home:
             return .home
@@ -225,6 +243,10 @@ enum ComposerSpot: Equatable {
         switch self {
         case .home:
             return AgentPlacement.home(size: size, in: visible)
+        case .center:
+            let centered = NSRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2,
+                                  width: size.width, height: size.height)
+            return AgentPlacement.clamped(centered, in: visible)
         case .corner(let corner):
             return AgentPlacement.frame(size: size, in: visible, corner: corner)
         case .share(let share):

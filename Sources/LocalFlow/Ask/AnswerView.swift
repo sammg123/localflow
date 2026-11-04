@@ -78,6 +78,9 @@ struct AnswerView: View {
     var onOpenChats: () -> Void = {}
     var onMinimize: () -> Void = {}
     var onClose: () -> Void = {}
+    /// How far the pointer has come, and where in the bubble it went down.
+    var onDragMoved: (CGSize, CGPoint) -> Void = { _, _ in }
+    var onDragEnded: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -104,6 +107,15 @@ struct AnswerView: View {
                 .strokeBorder(Self.askBlue.opacity(0.35))
         )
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: model.phase)
+        .gesture(dragToMove)
+    }
+
+    /// Past a few points the bubble moves with the pointer; the buttons keep their clicks
+    /// and the answer's words their selecting.
+    private var dragToMove: some Gesture {
+        DragGesture(minimumDistance: 3)
+            .onChanged { value in onDragMoved(value.translation, value.startLocation) }
+            .onEnded { _ in onDragEnded() }
     }
 
     private var header: some View {

@@ -184,6 +184,8 @@ struct AskOnScreenTests {
         pump(0.2)
         let dragged = clipboard.copiedByTest() ?? ""
 
+        // Dragging over the words selects them; the bubble stays put.
+        #expect(panel.frame == frame)
         #expect(panel.isKey)
         #expect(!dragged.isEmpty)
         #expect(answer.hasPrefix(dragged))

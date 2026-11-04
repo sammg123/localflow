@@ -48,7 +48,9 @@ private final class AnswerWindow: NSPanel {
 /// anywhere else drops it to an ordinary window, so that app (and any app clicked after)
 /// comes in front. Non-activating, so clicking it never takes focus from the app being
 /// worked in. Minimizes to a chip in the corner (the – button, Esc, or by itself once
-/// another window covers it completely) and expands back from the chip.
+/// another window covers it completely) and expands back from the chip. Dragged by its
+/// background it goes anywhere, snapping to dead center, home or the top right, and the
+/// next answer opens where it was left.
 @MainActor
 final class AnswerPanel {
     static let width: CGFloat = 460
@@ -72,6 +74,14 @@ final class AnswerPanel {
     /// Waiting for the first click outside the bubble, while it floats.
     private var clickWatchers: [Any] = []
     private var keyMonitor: Any?
+    /// Where the pointer is, in screen points (a test stands in for it).
+    private let pointerLocation: @MainActor () -> CGPoint
+    /// Where it sits; kept for the next answer (this run of the app only).
+    private(set) var spot = ComposerSpot.home
+    /// The drag under way and where in the bubble it was grabbed. A grab anywhere else is
+    /// a new drag, and so is any after a show, hide or minimize: a bubble put away
+    /// mid-drag never hears the release.
+    private var drag: (grabbed: CGPoint, drag: AgentDrag)?
 
     private(set) var isMinimized = false
     /// Up in any form: the full bubble or the chip.
@@ -80,7 +90,8 @@ final class AnswerPanel {
     var isKey: Bool { panel.isKeyWindow }
     var chipFrame: NSRect { chip.frame }
 
-    init(closeHint: String) {
+    init(closeHint: String, pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }) {
+        self.pointerLocation = pointerLocation
         panel = AnswerWindow(
             contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 120),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -107,7 +118,9 @@ final class AnswerPanel {
             onCopy: { pasteboardCopy() },
             onOpenChats: { [weak self] in self?.onOpenChats?() },
             onMinimize: { [weak self] in self?.minimize() },
-            onClose: { [weak self] in self?.onClose?() }
+            onClose: { [weak self] in self?.onClose?() },
+            onDragMoved: { [weak self] in self?.dragMoved($0, grabbed: $1) },
+            onDragEnded: { [weak self] in self?.dragEnded() }
         )
         chip = AnswerChipPanel(
             model: model,
@@ -126,11 +139,13 @@ final class AnswerPanel {
         model.question = question
         self.screen = screen
         isMinimized = false
+        drag = nil
         chip.hide()
         present()
     }
 
     func hide() {
+        drag = nil
         settleCheck?.cancel()
         stopWatchingClicks()
         removeKeyMonitor()
@@ -142,6 +157,7 @@ final class AnswerPanel {
 
     func minimize() {
         guard panel.isVisible, !isMinimized else { return }
+        drag = nil
         settleCheck?.cancel()
         stopWatchingClicks()
         removeKeyMonitor()
@@ -164,7 +180,7 @@ final class AnswerPanel {
         // didn't always grow the window and squeezed out the working row or a line.
         hosting.layoutSubtreeIfNeeded()
         panel.setContentSize(hosting.fittingSize)
-        pinToBottom()
+        place()
         shownAt = Date()
         panel.alphaValue = 0
         panel.level = .floating
@@ -180,9 +196,10 @@ final class AnswerPanel {
     private func observe() {
         let center = NotificationCenter.default
         // The hosting view sizes the window to the answer, keeping the TOP edge fixed.
-        // Re-pin the bottom edge after every resize so the bubble grows upward.
+        // Re-place it after every resize: at home the bubble grows upward, centered it
+        // grows both ways.
         observers.append(center.addObserver(forName: NSWindow.didResizeNotification, object: panel, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.pinToBottom() }
+            MainActor.assumeIsolated { self?.place() }
         })
         observers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkCovered() }
@@ -333,12 +350,43 @@ final class AnswerPanel {
         return front?[kCGWindowNumber as String] as? Int
     }
 
-    /// Bottom edge where the pill sits, horizontally centered on the working display.
-    private func pinToBottom() {
-        guard let screen = screen ?? NSScreen.main else { return }
-        let visible = screen.visibleFrame
-        let origin = NSPoint(x: visible.midX - panel.frame.width / 2, y: visible.minY + 28)
-        if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
+    /// At its spot for its current size: home keeps the bottom edge where the pill sits,
+    /// dead center stays centered, anywhere else keeps its top edge. Left alone mid-drag.
+    private func place() {
+        guard drag == nil, let screen = screen ?? NSScreen.main else { return }
+        let target = spot.frame(size: panel.frame.size, in: screen.visibleFrame)
+        if panel.frame.origin != target.origin { panel.setFrameOrigin(target.origin) }
         panel.invalidateShadow()
+    }
+
+    // MARK: - Dragged by its background
+
+    /// Follows the pointer, onto any screen, kept wholly on it. `translation` is how far the
+    /// pointer has come (only the first move's counts) and `grabbed` where in the bubble it
+    /// went down. Words still arriving grow it downward under the pointer meanwhile.
+    func dragMoved(_ translation: CGSize, grabbed: CGPoint) {
+        let pointer = pointerLocation()
+        let drag = self.drag.flatMap { $0.grabbed == grabbed ? $0.drag : nil }
+            ?? AgentDrag(pointer: pointer, translation: translation, frame: panel.frame)
+        self.drag = (grabbed, drag)
+        if let under = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) { screen = under }
+        guard let screen = screen ?? NSScreen.main else { return }
+        let moved = drag.frame(at: pointer)
+        let size = panel.frame.size
+        let hanging = NSRect(x: moved.minX, y: moved.maxY - size.height, width: size.width, height: size.height)
+        panel.setFrameOrigin(AgentPlacement.clamped(hanging, in: screen.visibleFrame).origin)
+    }
+
+    /// Let go: it snaps to dead center, home or the top right when it's close to one, else
+    /// stays put, and the next answer opens there.
+    /// Words that arrived during the glide grew it from the old size: placed again once there.
+    func dragEnded() {
+        guard drag != nil else { return }
+        drag = nil
+        guard let screen = screen ?? NSScreen.main else { return }
+        spot = ComposerSpot.dropped(panel.frame, in: screen.visibleFrame)
+        panel.glide(to: spot.frame(size: panel.frame.size, in: screen.visibleFrame)) { [weak self] in
+            self?.place()
+        }
     }
 }

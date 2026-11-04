@@ -27,6 +27,20 @@ struct ComposerSpotTests {
         #expect(nearCorner.frame(size: size, in: laptop) == corner)
     }
 
+    @Test("let go near the middle of the screen, it snaps to dead center")
+    func snapsToCenter() {
+        let center = ComposerSpot.center.frame(size: size, in: laptop)
+        #expect(center.midX == laptop.midX)
+        #expect(center.midY == laptop.midY)
+        #expect(ComposerSpot.dropped(center.offsetBy(dx: 50, dy: -40), in: laptop) == .center)
+        #expect(ComposerSpot.dropped(center.offsetBy(dx: 90, dy: 0), in: laptop) != .center)
+
+        // A taller window (an answer coming in) stays centered: it grows both ways.
+        let tall = ComposerSpot.center.frame(size: NSSize(width: 460, height: 520), in: monitor)
+        #expect(tall.midX == monitor.midX)
+        #expect(tall.midY == monitor.midY)
+    }
+
     @Test("let go anywhere else, it opens there next time, and in the same place on another display")
     func keepsSpot() {
         let dropped = NSRect(x: 300, y: 500, width: size.width, height: size.height)

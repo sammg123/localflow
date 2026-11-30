@@ -1,13 +1,24 @@
 import Foundation
 
+/// The picture a tool is handed with a question: the screen, or the dragged part of it.
+struct AskPicture: Equatable {
+    let base64: String
+    let png: Data
+}
+
 /// What a cloud model is told. The tools take one message, so the chat so far goes in
 /// as text.
 enum AskToolPrompt {
-    static let instructions = OllamaChatBody.systemPrompt + """
-     Do not run commands, read files or browse the web: answer only from the attached image \
-    and this message.
-    """
+    /// For a question that comes with the whole screen.
+    static let instructions = instructions(for: .screen)
 
+    /// The system prompt for what the question comes with, then the tools' own rule. It
+    /// never points at an attached image when there is none.
+    static func instructions(for sight: AskSight) -> String {
+        let source = sight == .nothing ? "this message" : "the attached image and this message"
+        return OllamaChatBody.systemPrompt(for: sight)
+            + " Do not run commands, read files or browse the web: answer only from \(source)."
+    }
 
     /// The chat so far and the question, without the instructions.
     static func message(from body: OllamaChatBody) -> String {
@@ -17,11 +28,27 @@ enum AskToolPrompt {
         let earlier = messages.dropLast()
         if !earlier.isEmpty {
             let lines = earlier.map { ($0.role == "user" ? "Q: " : "A: ") + $0.content }
-            parts.append("Earlier in this chat, about earlier screenshots you can no longer see:\n"
-                + lines.joined(separator: "\n"))
+            parts.append(earlierLabel(for: body.sight) + "\n" + lines.joined(separator: "\n"))
         }
-        parts.append("The attached image is the screen right now. The question:\n" + question)
+        parts.append(questionLabel(for: body.sight) + "\n" + question)
         return parts.joined(separator: "\n\n")
+    }
+
+    /// Earlier questions may have come with the screen, a part of it or no picture; only
+    /// a whole-screen chat is sure each had a screenshot.
+    private static func earlierLabel(for sight: AskSight) -> String {
+        switch sight {
+        case .screen: return "Earlier in this chat, about earlier screenshots you can no longer see:"
+        case .selection, .nothing: return "Earlier in this chat (any screenshots from then are gone):"
+        }
+    }
+
+    private static func questionLabel(for sight: AskSight) -> String {
+        switch sight {
+        case .screen: return "The attached image is the screen right now. The question:"
+        case .selection: return "The attached image is only the part of the screen the user selected. The question:"
+        case .nothing: return "The question:"
+        }
     }
 
     /// LocalFlow's memory when the body carries it, then the chat so far and the question.
@@ -32,7 +59,18 @@ enum AskToolPrompt {
 
     /// The instructions and the message together, for a tool with no system prompt.
     static func make(from body: OllamaChatBody) -> String {
-        instructions + "\n\n" + fullMessage(from: body)
+        instructions(for: body.sight) + "\n\n" + fullMessage(from: body)
+    }
+
+    /// The picture to hand the tool: nil when the question comes with none. One that
+    /// should be there and is missing or empty stops the ask.
+    static func picture(in body: OllamaChatBody) throws -> AskPicture? {
+        guard body.sight != .nothing else { return nil }
+        guard let base64 = body.messages.last?.images?.first,
+              let png = Data(base64Encoded: base64), !png.isEmpty else {
+            throw AskError.screenCaptureFailed("no screenshot to send")
+        }
+        return AskPicture(base64: base64, png: png)
     }
 }
 

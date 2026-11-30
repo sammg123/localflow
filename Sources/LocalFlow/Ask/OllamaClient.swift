@@ -54,15 +54,67 @@ struct OllamaChatBody: Encodable, Equatable {
     /// all day; a follow-up within the window answers without reloading.
     static let keepAlive = "5m"
 
-    static let systemPrompt = """
-    You are LocalFlow Ask. The image is a screenshot of the user's screen right now, exactly \
-    what they are looking at. They asked a question out loud (it was transcribed, so it may \
-    have small errors). Answer it from what is on the screen. Lead with the answer in one or \
-    two sentences, then add detail only if it helps. Stay under 120 words. No headings and no \
-    tables. Put code in fenced code blocks. Earlier questions and answers in this conversation \
-    were about earlier screenshots you can no longer see; use them only as context for \
-    follow-ups. The attached image is the screen right now.
+    /// The whole-screen prompt, as it has always been.
+    static let systemPrompt = systemPrompt(for: .screen)
+
+    /// How every answer is written, whatever the question comes with.
+    static let styleRules = """
+    Lead with the answer in one or two sentences, then add detail only if it helps. Stay under \
+    120 words. No headings and no tables. Put code in fenced code blocks.
     """
+
+    /// What the model is told, by what the question comes with. It is never told there
+    /// is a picture when there is none, or that a dragged part is the whole screen.
+    static func systemPrompt(for sight: AskSight) -> String {
+        let asked = "They asked a question out loud (it was transcribed, so it may have small errors)."
+        let earlierHadScreenshots = """
+        Earlier questions and answers in this conversation were about earlier screenshots you can \
+        no longer see; use them only as context for follow-ups.
+        """
+        let earlierMayHaveHadScreenshots = """
+        Earlier questions and answers in this conversation may have come with screenshots you can \
+        no longer see; use them only as context for follow-ups.
+        """
+        let parts: [String]
+        switch sight {
+        case .screen:
+            parts = [
+                "The image is a screenshot of the user's screen right now, exactly what they are looking at.",
+                asked,
+                "Answer it from what is on the screen.",
+                styleRules,
+                earlierHadScreenshots,
+                "The attached image is the screen right now.",
+            ]
+        case .selection:
+            parts = [
+                """
+                The image is only the part of the user's screen they dragged a box around, as it is right \
+                now. They can see the rest of their screen; you can't.
+                """,
+                asked,
+                """
+                Answer it from that part. If the answer isn't in it, say so plainly instead of guessing at \
+                what is outside it.
+                """,
+                styleRules,
+                earlierMayHaveHadScreenshots,
+                "The attached image is only the part of the screen the user selected.",
+            ]
+        case .nothing:
+            parts = [
+                "There is no image: you can't see the user's screen.",
+                asked,
+                """
+                Answer it from the question and the conversation alone. If they ask about what is on their \
+                screen, say you can't see it in this mode.
+                """,
+                styleRules,
+                earlierMayHaveHadScreenshots,
+            ]
+        }
+        return (["You are LocalFlow Ask."] + parts).joined(separator: " ")
+    }
 
     let model: String
     let messages: [Message]
@@ -81,20 +133,23 @@ struct OllamaChatBody: Encodable, Equatable {
         case keepAlive = "keep_alive"
     }
 
-    /// `memory` is FlowMemory's section for Ask, added after the system prompt.
-    /// No image (`sight` is `.nothing`) asks in words alone.
+    /// `memory` is FlowMemory's section for Ask, added after the system prompt for what
+    /// the question comes with. With no picture (`sight` is `.nothing`) it asks in words
+    /// alone: no image is sent, even if one was handed over.
     static func ask(model: String, question: String, imageBase64: String?, sight: AskSight = .screen,
                     history: [AskTurn] = [], memory: String = "") -> OllamaChatBody {
         let earlier = history.flatMap { turn in
             [Message(role: "user", content: turn.question, images: nil),
              Message(role: "assistant", content: turn.answer, images: nil)]
         }
-        let system = memory.isEmpty ? systemPrompt : systemPrompt + "\n\n" + memory
+        let prompt = systemPrompt(for: sight)
+        let system = memory.isEmpty ? prompt : prompt + "\n\n" + memory
+        let images = sight == .nothing ? nil : imageBase64.map { [$0] }
         return OllamaChatBody(
             model: model,
             messages: [Message(role: "system", content: system, images: nil)]
                 + earlier
-                + [Message(role: "user", content: question, images: imageBase64.map { [$0] })],
+                + [Message(role: "user", content: question, images: images)],
             stream: true,
             // Thinking mode took over 5 minutes per answer on qwen3.5:9b in testing.
             think: false,

@@ -37,7 +37,9 @@ enum ClaudeInvocation {
     /// Headless, streaming word by word, with no tools, no MCP servers, no slash commands
     /// and nothing saved, so text on the screen can't get it to do anything but answer.
     /// Low effort: answers are short and speed matters. The message comes on stdin.
-    static func arguments(model: String) -> [String] {
+    /// The system prompt says what the question comes with: the screen, a dragged part of
+    /// it, or no picture.
+    static func arguments(model: String, sight: AskSight = .screen) -> [String] {
         [
             "-p",
             "--input-format", "stream-json",
@@ -50,16 +52,18 @@ enum ClaudeInvocation {
             "--strict-mcp-config",
             "--disable-slash-commands",
             "--no-session-persistence",
-            "--system-prompt", AskToolPrompt.instructions,
+            "--system-prompt", AskToolPrompt.instructions(for: sight),
         ]
     }
 
-    /// One stream-json user message: the screenshot, then the text.
-    static func input(text: String, imageBase64: String) -> Data {
-        let line: [String: Any] = ["type": "user", "message": ["role": "user", "content": [
-            ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": imageBase64]],
-            ["type": "text", "text": text],
-        ]]]
+    /// One stream-json user message: the picture when the question comes with one, then
+    /// the text.
+    static func input(text: String, imageBase64: String?) -> Data {
+        let image: [[String: Any]] = imageBase64.map {
+            [["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": $0]]]
+        } ?? []
+        let content = image + [["type": "text", "text": text]]
+        let line: [String: Any] = ["type": "user", "message": ["role": "user", "content": content]]
         let data = (try? JSONSerialization.data(withJSONObject: line)) ?? Data()
         return data + Data("\n".utf8)
     }
@@ -141,26 +145,24 @@ struct ClaudeClient: AskModelClient {
         guard AskTool.isValidModel(model) else {
             throw AskError.claude("the model name in Settings (\(model)) isn't valid")
         }
-        guard let image = body.messages.last?.images?.first,
-              let png = Data(base64Encoded: image), !png.isEmpty else {
-            throw AskError.screenCaptureFailed("no screenshot to send")
-        }
+        let picture = try AskToolPrompt.picture(in: body)
         let files = FileManager.default
         let dir = try AskTool.makeFolder()
         defer { try? files.removeItem(at: dir) } // the screenshot never outlives the answer
 
         let input = dir.appendingPathComponent("message.jsonl")
         let errors = dir.appendingPathComponent("stderr.txt")
-        let message = ClaudeInvocation.input(text: AskToolPrompt.fullMessage(from: body), imageBase64: image)
+        let message = ClaudeInvocation.input(text: AskToolPrompt.fullMessage(from: body),
+                                             imageBase64: picture?.base64)
         guard files.createFile(atPath: input.path, contents: message, attributes: AskTool.privateFile),
               files.createFile(atPath: errors.path, contents: nil, attributes: AskTool.privateFile) else {
-            throw AskError.claude("couldn't write the screenshot to a temporary folder")
+            throw AskError.claude("couldn't write the question to a temporary folder")
         }
 
         let output = Pipe()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = ClaudeInvocation.arguments(model: model)
+        process.arguments = ClaudeInvocation.arguments(model: model, sight: body.sight)
         process.environment = ClaudeInvocation.environment(tmp: files.temporaryDirectory.path,
                                                            configDirectory: configDirectory,
                                                            toolFolder: ClaudeInvocation.folder(of: executable))

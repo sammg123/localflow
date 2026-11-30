@@ -31,8 +31,9 @@ enum CodexInvocation {
     /// Isolated from the user's own Codex setup (no config, hooks, MCP servers or rules),
     /// nothing saved to their Codex history, no tools, and a read-only sandbox in an empty
     /// folder. Low reasoning effort: answers are short and speed matters. The prompt
-    /// comes on stdin.
-    static func arguments(model: String, imagePath: String, outputPath: String,
+    /// comes on stdin. No `imagePath` (a question that comes with no picture) means no
+    /// --image at all.
+    static func arguments(model: String, imagePath: String?, outputPath: String,
                           workingDirectory: String) -> [String] {
         [
             "exec",
@@ -47,8 +48,8 @@ enum CodexInvocation {
             "--config", "history.persistence=\"none\"",
         ]
             + disabledFeatures.flatMap { ["--disable", $0] }
+            + (imagePath.map { ["--image", $0] } ?? [])
             + [
-                "--image", imagePath,
                 "--output-last-message", outputPath,
                 "--cd", workingDirectory,
                 "-",
@@ -94,9 +95,7 @@ struct CodexClient: AskModelClient {
         guard AskTool.isValidModel(model) else {
             throw AskError.chatGPT("the model name in Settings (\(model)) isn't valid")
         }
-        guard let png = body.messages.last?.images?.first.flatMap({ Data(base64Encoded: $0) }), !png.isEmpty else {
-            throw AskError.screenCaptureFailed("no screenshot to send")
-        }
+        let picture = try AskToolPrompt.picture(in: body)
         let files = FileManager.default
         let dir = try AskTool.makeFolder()
         defer { try? files.removeItem(at: dir) } // the screenshot never outlives the answer
@@ -108,15 +107,19 @@ struct CodexClient: AskModelClient {
         let private600 = AskTool.privateFile
         // The prompt goes in from a file, not a pipe: no write can block, or fail if the
         // tool exits early.
-        guard files.createFile(atPath: image.path, contents: png, attributes: private600),
+        // No picture, no image file: nothing of the screen is written or passed along.
+        let wrotePicture = picture.map {
+            files.createFile(atPath: image.path, contents: $0.png, attributes: private600)
+        } ?? true
+        guard wrotePicture,
               files.createFile(atPath: prompt.path, contents: Data(AskToolPrompt.make(from: body).utf8), attributes: private600),
               files.createFile(atPath: errors.path, contents: nil, attributes: private600) else {
-            throw AskError.chatGPT("couldn't write the screenshot to a temporary folder")
+            throw AskError.chatGPT("couldn't write the question to a temporary folder")
         }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = CodexInvocation.arguments(model: model, imagePath: image.path,
+        process.arguments = CodexInvocation.arguments(model: model, imagePath: picture == nil ? nil : image.path,
                                                       outputPath: output.path, workingDirectory: dir.path)
         process.environment = CodexInvocation.environment(tmp: files.temporaryDirectory.path)
         process.currentDirectoryURL = dir

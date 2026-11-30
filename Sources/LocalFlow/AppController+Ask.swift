@@ -10,6 +10,8 @@ extension AppController {
         // Both modes read LocalFlow's own memory files every time and add to them.
         let memory = FlowMemory()
         memory.ensureFiles()
+        // A question (and its picture) a crash or a force quit left in a temporary folder.
+        AskTool.removeLeftovers(now: .distantFuture)
         ask = AskController(memory: memory, chats: AskChatStore(fileURL: AskChatStore.defaultURL),
                             closeHint: askCloseHint)
         askChats = AskHistoryWindowController(store: ask.chats) { [weak self] id in self?.continueAskChat(id) }

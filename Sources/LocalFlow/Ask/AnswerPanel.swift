@@ -282,6 +282,7 @@ final class AnswerPanel: BoxHost {
         keys.onCancel = { [weak self] in self?.onInputCancel?() }
         self.keys = keys
         panel.takesKeyboard = true
+        panel.becomesKeyOnlyIfNeeded = false // any click in it keeps the keyboard in the box's window
         refreshView()
         fit()
         panel.alphaValue = 1
@@ -308,6 +309,7 @@ final class AnswerPanel: BoxHost {
         keys = nil
         input = nil
         panel.takesKeyboard = false
+        panel.becomesKeyOnlyIfNeeded = true
     }
 
     /// The window is going away (✕, minimized, replaced) with the box open in it: the

@@ -170,6 +170,35 @@ struct RegionPickerTests {
         #expect(picker.isArmed)
     }
 
+    @Test("a display that moved or changed size takes its part with it: the box would no longer be where it was drawn")
+    func displayRearranged() {
+        let (picker, overlays, screens) = make()
+        picker.arm()
+        overlays.drag(from: CGPoint(x: 1600, y: 200), to: CGPoint(x: 1900, y: 500), on: second)
+        #expect(picker.selection != nil)
+
+        let moved = RegionDisplay(id: second.id, frame: second.frame.offsetBy(dx: 0, dy: 400))
+        screens.displays = [main, moved]
+        picker.screensChanged()
+
+        #expect(picker.selection == nil)
+        #expect(overlays.shownOn == [main, moved])
+    }
+
+    @Test("a change to another display leaves a part on this one alone")
+    func otherDisplayChanged() {
+        let (picker, overlays, screens) = make()
+        picker.arm()
+        overlays.drag(from: CGPoint(x: 100, y: 200), to: CGPoint(x: 400, y: 500), on: main)
+        let kept = picker.selection
+
+        screens.displays = [main]
+        picker.screensChanged()
+
+        #expect(kept != nil)
+        #expect(picker.selection == kept)
+    }
+
     @Test("a display change while not armed shows nothing")
     func displayChangeWhileIdle() {
         let (picker, overlays, _) = make()

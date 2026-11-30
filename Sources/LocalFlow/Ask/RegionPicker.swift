@@ -29,6 +29,8 @@ final class RegionPicker: RegionPicking {
     private let overlays: RegionOverlaySurface
     private let displays: @MainActor () -> [RegionDisplay]
     private var canvas = RegionCanvas()
+    /// The displays the canvas covers, as they were when it last covered them.
+    private var covered: [RegionDisplay] = []
     private var screenWatch: NSObjectProtocol?
 
     /// - Parameters:
@@ -58,7 +60,8 @@ final class RegionPicker: RegionPicking {
 
     func arm() {
         isArmed = true
-        overlays.show(on: displays())
+        covered = displays()
+        overlays.show(on: covered)
     }
 
     func disarm() {
@@ -69,12 +72,16 @@ final class RegionPicker: RegionPicking {
     }
 
     /// A display was plugged in, unplugged or rearranged: cover what there is now. A part
-    /// on a display that's gone goes with it.
+    /// on a display that's gone, moved or resized goes with it: the box would no longer be
+    /// around what it was drawn around.
     func screensChanged() {
         guard isArmed else { return }
-        let now = displays()
-        overlays.show(on: now)
-        guard let selection, !now.contains(where: { $0.id == selection.displayID }) else { return }
+        let before = covered
+        covered = displays()
+        overlays.show(on: covered)
+        guard let selection else { return }
+        let was = before.first { $0.id == selection.displayID }
+        guard was == nil || !covered.contains(where: { $0 == was }) else { return }
         canvas = RegionCanvas()
         select(nil)
     }

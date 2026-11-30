@@ -28,19 +28,21 @@ enum AskSwitch: CaseIterable, Equatable, Sendable {
         }
     }
 
-    private var keyCode: Int { self == .screenshot ? kVK_ANSI_4 : kVK_ANSI_5 }
+    private static let counted: NSEvent.ModifierFlags = [.command, .option, .control]
 
-    private static let counted: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
-
-    /// The switch a key press flips, if any. 4 and 5 on their own count only when they
-    /// wouldn't be typed into a question: the box is empty, or it's listening. ⌘4 and ⌘5
-    /// always count. Anything else (Shift+4 for $, Option+4, the keypad) is left to the box.
-    static func pressed(keyCode: UInt16, flags: NSEvent.ModifierFlags, isTyping: Bool,
-                        textIsEmpty: Bool) -> AskSwitch? {
-        guard let which = allCases.first(where: { $0.keyCode == Int(keyCode) }) else { return nil }
+    /// The switch a key press flips, if any. `typed` is what the key types with ⌘, ⌥ and
+    /// ⌃ left out (`charactersIgnoringModifiers`), so it's the digit on any layout: plain
+    /// on a US keyboard, with Shift on a French one, where Shift+4 here is $ and never
+    /// counts. 4 and 5 on their own count only when they wouldn't be typed into a
+    /// question: the box is in Ask mode and empty, or it's listening. ⌘4 and ⌘5 always
+    /// count. Anything else (Option+4, Control+4) is left to the box.
+    static func pressed(typed: String?, flags: NSEvent.ModifierFlags, isTyping: Bool,
+                        textIsEmpty: Bool, agentMode: Bool = false) -> AskSwitch? {
+        guard let which = allCases.first(where: { $0.digit == typed }) else { return nil }
         let held = flags.intersection(counted)
         if held == .command { return which }
-        guard held.isEmpty, !isTyping || textIsEmpty else { return nil }
+        // A task for the agent may well start with a number, and the switches don't change it.
+        guard held.isEmpty, !agentMode, !isTyping || textIsEmpty else { return nil }
         return which
     }
 }

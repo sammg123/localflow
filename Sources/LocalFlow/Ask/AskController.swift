@@ -24,12 +24,13 @@ protocol AnswerSurface: AnyObject {
     func minimize()
     func expand()
     func updateCloseHint(_ hint: String)
-    /// What the resting box says opens it ("Right ⌥ to reply").
-    func updateReplyHint(_ hint: String)
+    /// What a conversation says: on its resting box, which key opens it ("Right ⌥ to
+    /// reply"), and under it how to put the window away.
+    func updateConversationHints(reply: String, close: String)
 }
 
 extension AnswerSurface {
-    func updateReplyHint(_ hint: String) {}
+    func updateConversationHints(reply: String, close: String) {}
 
     /// A conversation's first question.
     func show(question: String, on screen: NSScreen?) {
@@ -113,6 +114,11 @@ final class AskController {
 
     /// The answer window as a place for the box, while it shows a conversation.
     var boxHost: BoxHost? { answerPanel as? BoxHost }
+    /// Whether the box is about to open in another window (the agent's, while it has a
+    /// conversation): then no chat stays up here for it to be written under.
+    var boxOpensElsewhere: (() -> Bool)?
+    /// The chat on screen, so a reply joins it even after it has gone quiet.
+    private var shownChat: AskChat.ID?
 
     private var screen: NSScreen?
     /// The Ask window is open: the user is asking about this screen.
@@ -189,6 +195,22 @@ final class AskController {
     func forgetConversation() {
         chats.startNewChat()
         memoryEpoch += 1
+        shownChat = nil
+    }
+
+    /// An answer is arriving in a conversation: the next reply waits for it, so it isn't
+    /// cut off half-said and lost from the chat.
+    var isMidAnswer: Bool { run != nil && showsConversation }
+
+    /// The dictation key was pressed, and its pill sits where the answer does. A
+    /// conversation tucks into its chip (the Ask key brings it back); any other answer closes.
+    func makeWayForDictation() {
+        guard isExpanded else { return }
+        if showsConversation {
+            answerPanel.minimize()
+        } else {
+            dismiss()
+        }
     }
 
     /// New chat from the conversation or the menu: the old one leaves the screen (it
@@ -202,8 +224,8 @@ final class AskController {
         answerPanel.updateCloseHint(hint)
     }
 
-    func updateReplyHint(_ hint: String) {
-        answerPanel.updateReplyHint(hint)
+    func updateConversationHints(reply: String, close: String) {
+        answerPanel.updateConversationHints(reply: reply, close: close)
     }
 
     /// A chat is on screen (as the window or its chip) for the next question to join.
@@ -215,8 +237,10 @@ final class AskController {
     /// screen is outlined (left out of the screenshot), or in screenshot mode becomes the
     /// canvas.
     func prepare(on screen: NSScreen?) {
-        if showsConversation, !zeroMemory {
+        if showsConversation, !zeroMemory, boxOpensElsewhere?() != true {
             if answerPanel.isMinimized { answerPanel.expand() }
+            // Still on screen, it's still the chat being talked in, however long it sat.
+            if let shownChat, chats.currentChat?.id != shownChat { chats.continueChat(shownChat) }
         } else {
             dismiss()
         }
@@ -312,6 +336,7 @@ final class AskController {
 
     func dismiss() {
         let wasActive = isActive
+        shownChat = nil
         generation += 1
         run?.cancel()
         run = nil
@@ -381,6 +406,8 @@ final class AskController {
             if !isFresh {
                 chats.record(question: question, answer: reply.visible, in: askedIn,
                              joinsConversation: epoch == memoryEpoch)
+                // The chat just added to is the first in the log.
+                if epoch == memoryEpoch { shownChat = chats.log.chats.first?.id }
                 flowMemory?.remember(RememberTags.allowed(reply.notes, question: question))
             }
             FlowLog.shared.write("ask answered: question \(question.count) chars, image \((png?.count ?? 0) / 1024) KB, "

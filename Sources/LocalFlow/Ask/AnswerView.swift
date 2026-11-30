@@ -104,6 +104,8 @@ struct AnswerView: View {
     var showsInput = false
     /// On the resting box: which key opens it.
     var replyHint = ""
+    /// Under a conversation: how to put the window away (the resting box covers replying).
+    var conversationCloseHint = ""
     var onCopy: () -> Void = {}
     var onOpenChats: () -> Void = {}
     var onMinimize: () -> Void = {}
@@ -149,7 +151,7 @@ struct AnswerView: View {
                 if !model.isWorking { nextChatButton }
             }
             if !boxIsOpen {
-                Text(closeHint)
+                Text(isConversation && !conversationCloseHint.isEmpty ? conversationCloseHint : closeHint)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(Self.secondary.opacity(0.8))
             }

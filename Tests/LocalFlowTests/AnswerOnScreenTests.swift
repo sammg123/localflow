@@ -68,6 +68,56 @@ struct AnswerOnScreenTests {
         #expect(panel.frame == moved)
     }
 
+    @Test("the box opens inside a conversation, over everything, and closing it gives the window back as it was")
+    func boxOpensInTheConversation() throws {
+        let (panel, _, screen) = try shown()
+        defer { panel.hide() }
+        let resting = panel.frame
+        let input = ComposerModel()
+        input.mode = .typing
+        var cancels = 0
+        panel.onInputCancel = { cancels += 1 }
+
+        events.perform { panel.showInput(input, on: screen, inPlace: true) }
+        events.pump(0.4)
+        #expect(panel.isTakingInput)
+        #expect(panel.level == .screenSaver) // over the screenshot-mode canvas too
+        #expect(panel.frame.height > resting.height)
+        #expect(panel.frame.minY == resting.minY) // at home it grows upward
+
+        events.perform { panel.hideInput(after: .cancelled) }
+        events.pump(0.4)
+        #expect(!panel.isTakingInput)
+        #expect(panel.isVisible && !panel.isKey)
+        #expect(panel.level == .floating)
+        #expect(abs(panel.frame.height - resting.height) <= 1)
+        #expect(cancels == 0) // Ask closed the box itself
+
+        // ✕ with the box open closes the box with the window, and Ask hears a cancel.
+        events.perform { panel.showInput(input, on: screen, inPlace: true) }
+        events.pump(0.3)
+        events.perform { panel.hide() }
+        events.pump(0.2)
+        #expect(cancels == 1)
+        #expect(!panel.isVisible && !panel.isTakingInput)
+    }
+
+    @Test("the grabber makes the conversation taller from its top edge, with its bottom edge where the pill sits")
+    func grabberGrowsUpward() throws {
+        let (panel, window, screen) = try shown()
+        defer {
+            panel.resizeReset()
+            panel.hide()
+        }
+        let before = panel.frame
+        // The grabber: the middle of the top edge, 8 pt down.
+        events.drag(window, from: NSPoint(x: before.midX, y: before.maxY - 8), by: CGVector(dx: 0, dy: 160))
+
+        #expect(panel.frame.height > before.height + 100)
+        #expect(panel.frame.minY == screen.visibleFrame.minY + 28)
+        #expect(abs(panel.frame.midX - before.midX) <= 1)
+    }
+
     // MARK: - Helpers
 
     private func shown() throws -> (AnswerPanel, NSWindow, NSScreen) {

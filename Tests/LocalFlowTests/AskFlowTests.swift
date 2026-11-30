@@ -209,6 +209,10 @@ struct AskFlowTests {
     @Test("Esc tucks the answer away and brings it back; Shift+Esc closes it", arguments: [
         (false, true, AnswerPresence.none, AskEscape.cancelWindow),
         (true, true, .none, .cancelWindow),
+        // The box open inside a conversation: Esc closes the box first, the chat stays up.
+        (false, true, .open, .cancelWindow),
+        (true, true, .open, .cancelWindow),
+        (false, true, .tucked, .cancelWindow),
         (false, false, .open, .minimize),
         (false, false, .tucked, .expand),
         (true, false, .open, .close),

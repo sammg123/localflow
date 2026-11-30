@@ -69,7 +69,7 @@ final class ComposerModel: ObservableObject {
         switch (screenshotMode, zeroMemory) {
         case (true, true): return "Drag to choose what Ask sees  ·  nothing remembered"
         case (true, false): return "Drag on the screen to choose what Ask sees"
-        case (false, true): return "Every question starts fresh  ·  5 to turn off"
+        case (false, true): return "Every question starts fresh  ·  \(text.isEmpty ? "5" : "⌘5") to turn off"
         case (false, false): return nil
         }
     }

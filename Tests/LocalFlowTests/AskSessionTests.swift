@@ -390,6 +390,30 @@ struct AskSessionTests {
         #expect(composer.isVisible)
     }
 
+    @Test("a reply sent while the answer is still arriving waits: the box keeps it and says why")
+    func replyWaitsForTheAnswer() async {
+        let (session, _) = makeSession()
+        client.tokens = ["slow ", "answer"]
+        client.tokenDelay = .milliseconds(60)
+        tap(session, at: 0)
+        composer.model.text = "first"
+        session.send()
+
+        tap(session, at: 1)
+        composer.model.text = "and then?"
+        session.send()
+        #expect(session.phase == .typing)
+        #expect(composer.model.text == "and then?")
+        #expect(composer.model.notice?.contains("Still answering") == true)
+
+        await until { surface.model.phase == .done }
+        #expect(surface.model.answer == "slow answer") // not cut off
+        #expect(client.bodies.count == 1) // the reply never went
+        session.send()
+        await until { client.bodies.count == 2 }
+        #expect(client.bodies[1].messages.map(\.content).contains("slow answer"))
+    }
+
     // MARK: The switches
 
     @Test("the box opens with its switches as they were left, and screenshot mode makes the screen a canvas")

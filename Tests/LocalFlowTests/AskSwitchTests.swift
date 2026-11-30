@@ -7,60 +7,128 @@ import Testing
 @MainActor
 @Suite("Ask's switches: 4 for screenshot mode, 5 for zero memory")
 struct AskSwitchTests {
-    private let four = UInt16(kVK_ANSI_4)
-    private let five = UInt16(kVK_ANSI_5)
-
-    private func pressed(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags = [],
-                         typing: Bool = true, empty: Bool = true) -> AskSwitch? {
-        AskSwitch.pressed(keyCode: keyCode, flags: flags, isTyping: typing, textIsEmpty: empty)
+    private func pressed(_ typed: String, _ flags: NSEvent.ModifierFlags = [],
+                         typing: Bool = true, empty: Bool = true, agent: Bool = false) -> AskSwitch? {
+        AskSwitch.pressed(typed: typed, flags: flags, isTyping: typing, textIsEmpty: empty, agentMode: agent)
     }
 
     // MARK: The keys
 
     @Test("4 and 5 on their own flip the switches while the box is empty")
     func digitsInAnEmptyBox() {
-        #expect(pressed(four) == .screenshot)
-        #expect(pressed(five) == .zeroMemory)
+        #expect(pressed("4") == .screenshot)
+        #expect(pressed("5") == .zeroMemory)
     }
 
     @Test("with words in the box, 4 and 5 are just typed")
     func digitsTypeIntoWords() {
-        #expect(pressed(four, empty: false) == nil)
-        #expect(pressed(five, empty: false) == nil)
+        #expect(pressed("4", empty: false) == nil)
+        #expect(pressed("5", empty: false) == nil)
     }
 
     @Test("while talking the box isn't typed in, so 4 and 5 flip the switches even with words")
     func digitsWhileTalking() {
-        #expect(pressed(four, typing: false, empty: false) == .screenshot)
-        #expect(pressed(five, typing: false, empty: false) == .zeroMemory)
+        #expect(pressed("4", typing: false, empty: false) == .screenshot)
+        #expect(pressed("5", typing: false, empty: false) == .zeroMemory)
     }
 
     @Test("⌘4 and ⌘5 flip the switches whatever is in the box")
     func commandDigits() {
-        #expect(pressed(four, .command, empty: false) == .screenshot)
-        #expect(pressed(five, .command, empty: false) == .zeroMemory)
-        #expect(pressed(four, .command) == .screenshot)
+        #expect(pressed("4", .command, empty: false) == .screenshot)
+        #expect(pressed("5", .command, empty: false) == .zeroMemory)
+        #expect(pressed("4", .command) == .screenshot)
+    }
+
+    @Test("in agent mode a task can start with a number: only ⌘4 and ⌘5 flip the switches")
+    func agentModeTypesDigits() {
+        #expect(pressed("4", agent: true) == nil)
+        #expect(pressed("5", agent: true) == nil)
+        #expect(pressed("4", .command, agent: true) == .screenshot)
+        #expect(pressed("5", typing: false, agent: true) == nil)
     }
 
     @Test("Caps Lock doesn't get in the way")
     func capsLock() {
-        #expect(pressed(four, .capsLock) == .screenshot)
-        #expect(pressed(five, [.command, .capsLock], empty: false) == .zeroMemory)
+        #expect(pressed("4", .capsLock) == .screenshot)
+        #expect(pressed("5", [.command, .capsLock], empty: false) == .zeroMemory)
     }
 
-    @Test("$, ¢, the system screenshot shortcut and other keys are left alone",
-          arguments: [NSEvent.ModifierFlags.shift, .option, .control, [.command, .shift], [.command, .option]])
+    @Test("it's the digit that counts, wherever the layout puts it: with Shift on a French keyboard, on the keypad")
+    func digitOnAnyLayout() {
+        #expect(pressed("4", .shift) == .screenshot)       // AZERTY: Shift + the ' key types 4
+        #expect(pressed("'") == nil)                        // AZERTY: that key alone types '
+        #expect(pressed("$", .shift) == nil)                // US: Shift+4
+        #expect(pressed("4", .numericPad) == .screenshot)
+        #expect(pressed("$", [.command, .shift]) == nil)    // US: the system screenshot shortcut
+    }
+
+    @Test("¢ and Control+4 are left alone", arguments: [NSEvent.ModifierFlags.option, .control, [.command, .option]])
     func otherChords(flags: NSEvent.ModifierFlags) {
-        #expect(pressed(four, flags) == nil)
-        #expect(pressed(five, flags) == nil)
+        #expect(pressed("4", flags) == nil)
+        #expect(pressed("5", flags) == nil)
     }
 
-    @Test("only the 4 and 5 keys count")
+    @Test("only 4 and 5 count")
     func otherKeys() {
-        #expect(pressed(UInt16(kVK_ANSI_3)) == nil)
-        #expect(pressed(UInt16(kVK_ANSI_6), .command) == nil)
-        #expect(pressed(UInt16(kVK_ANSI_Keypad4)) == nil)
-        #expect(pressed(UInt16(kVK_F4)) == nil)
+        #expect(pressed("3") == nil)
+        #expect(pressed("6", .command) == nil)
+        #expect(pressed("45") == nil)
+        #expect(AskSwitch.pressed(typed: nil, flags: [], isTyping: true, textIsEmpty: true) == nil)
+    }
+
+    // MARK: In the box's key handling
+
+    private func key(_ characters: String, code: Int, flags: NSEvent.ModifierFlags = [], isRepeat: Bool = false) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                      windowNumber: 0, context: nil, characters: characters,
+                                      charactersIgnoringModifiers: characters, isARepeat: isRepeat,
+                                      keyCode: UInt16(code)))
+    }
+
+    private func boxKeys(_ model: ComposerModel, takesModeKeys: Bool = true) -> (ComposerKeys, NSWindow) {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        let keys = ComposerKeys(model: model) { window }
+        keys.takesModeKeys = takesModeKeys
+        return (keys, window)
+    }
+
+    @Test("4 in the empty box flips the switch and isn't typed; held down, it flips once")
+    func keyFlipsOnce() throws {
+        let model = ComposerModel()
+        model.mode = .typing
+        let (keys, window) = boxKeys(model)
+
+        #expect(keys.handle(try key("4", code: kVK_ANSI_4), in: window))
+        #expect(model.screenshotMode)
+        for _ in 0..<5 {
+            #expect(keys.handle(try key("4", code: kVK_ANSI_4, isRepeat: true), in: window))
+        }
+        #expect(model.screenshotMode) // the repeats were used up without flipping it back
+    }
+
+    @Test("with words in the box 4 goes to the box, and ⌘4 still flips the switch")
+    func keyTypesIntoWords() throws {
+        let model = ComposerModel()
+        model.mode = .typing
+        model.text = "what is 2 + "
+        let (keys, window) = boxKeys(model)
+
+        #expect(!keys.handle(try key("4", code: kVK_ANSI_4), in: window))
+        #expect(!model.screenshotMode)
+        #expect(keys.handle(try key("4", code: kVK_ANSI_4, flags: .command), in: window))
+        #expect(model.screenshotMode)
+    }
+
+    @Test("the hands-free window has no switches: 4 and 5 are always typed there")
+    func handsFreeWindowTypesDigits() throws {
+        let model = ComposerModel()
+        model.mode = .typing
+        let (keys, window) = boxKeys(model, takesModeKeys: false)
+
+        #expect(!keys.handle(try key("5", code: kVK_ANSI_5), in: window))
+        #expect(!keys.handle(try key("5", code: kVK_ANSI_5, flags: .command), in: window))
+        #expect(!model.zeroMemory)
     }
 
     // MARK: The box
@@ -102,8 +170,11 @@ struct AskSwitchTests {
         #expect(model.hint.contains("Drag") && model.hint.contains("nothing remembered"))
 
         model.flip(.screenshot)
-        #expect(model.hint.contains("starts fresh"))
+        #expect(model.hint.contains("starts fresh") && model.hint.contains("5 to turn off"))
         #expect(model.title == "Ask about your screen")
+        model.text = "typed"
+        #expect(model.hint.contains("⌘5 to turn off")) // 5 alone would be typed now
+        model.text = ""
 
         model.flip(.zeroMemory)
         #expect(model.hint == plain)

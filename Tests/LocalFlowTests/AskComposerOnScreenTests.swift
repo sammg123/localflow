@@ -114,7 +114,8 @@ struct AskComposerOnScreenTests {
 
     /// The header between the title and the buttons: 20 pt padding, the 22 pt row.
     private func headerPoint(in frame: NSRect) -> NSPoint {
-        NSPoint(x: frame.minX + 250, y: frame.maxY - 20 - 11)
+        // Right of the title and the two switch chips, left of the buttons.
+        NSPoint(x: frame.minX + 330, y: frame.maxY - 20 - 11)
     }
 
     private func textView(in view: NSView?) -> NSTextView? {

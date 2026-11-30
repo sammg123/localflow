@@ -25,6 +25,9 @@ extension AppController {
             canOpen: { [weak self] in self?.askCanOpen() ?? false },
             swallowPress: { [weak self] in self?.askHotkeyMonitor?.swallowCurrentPress() }
         )
+        // With an agent conversation the box opens in the agent's window, so no chat stays
+        // up in the answer window for it: the two would sit on top of each other.
+        ask.boxOpensElsewhere = { [weak panel] in panel?.hasConversation == true }
         askSession.onTask = { [weak self] task, screen, instant in self?.agent.run(task, on: screen, instant: instant) }
         // Esc closes the Ask window or the answer, from any app, while one is up.
         askSession.onPhaseChange = { [weak self] _ in self?.updateAskEscape() }
@@ -77,8 +80,10 @@ extension AppController {
     }
 
     var askCloseHint: String {
-        "Esc to minimize   ·   ⇧Esc to close   ·   \(askKeyName) to ask again"
+        "\(askPutAwayHint)   ·   \(askKeyName) to ask again"
     }
+
+    private var askPutAwayHint: String { "Esc to minimize   ·   ⇧Esc to close" }
 
     func updateAskEscape() {
         // Live while the chip is up too: Esc brings it back, Shift+Esc closes it.
@@ -102,7 +107,7 @@ extension AppController {
         askHotkeyMonitor?.stopMonitoring()
         askHotkeyMonitor = nil
         ask.updateCloseHint(askCloseHint)
-        ask.updateReplyHint("\(askKeyName) to reply")
+        ask.updateConversationHints(reply: "\(askKeyName) to reply", close: askPutAwayHint)
         askSession.keyName = askKeyName
         let askKey = AskKeyChoice.effectiveHotkey(ask: settings.askKey, dictation: settings.hotkey)
         let modeKeys = CommandTap.keys(askKey: askKey, dictationKey: settings.hotkey)

@@ -143,6 +143,12 @@ final class AskSession {
             NSSound.beep()
             return
         }
+        // A reply sent over an answer still arriving would cut it off and lose it from the chat.
+        if phase.isOpen, !composer.model.agentMode, answers.isMidAnswer {
+            NSSound.beep()
+            composer.model.notice = "Still answering. Send it once that's done."
+            return
+        }
         handle(.send)
     }
 
@@ -212,9 +218,10 @@ final class AskSession {
             phase = .closed
             return false
         }
-        answers.prepare(on: screen) // closes the last answer
         typedBase = ""
+        // The box's mode first, so the outline (or the canvas) opens for the right one.
         composer.model.reset(mode: mode, agentMode: opensForAgent)
+        answers.prepare(on: screen) // closes the last answer, unless it's a chat to carry on
         if mode == .typing, let draft { composer.model.text = draft }
         draft = nil
         composer.model.keyName = keyName

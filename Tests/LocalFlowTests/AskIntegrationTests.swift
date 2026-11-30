@@ -162,7 +162,8 @@ struct AskOnScreenTests {
         let answer = "Run brew services restart ollama and then ask again in a few seconds."
         defer { panel.hide() }
 
-        panel.show(question: "Why did Ask say Ollama isn't running?", on: screen)
+        // One answer on its own, where its first line sits right under the header.
+        panel.show(question: "Why did Ask say Ollama isn't running?", earlier: [], style: .single, on: screen)
         panel.model.answer = answer
         panel.model.phase = .done
         pump(0.6)

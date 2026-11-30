@@ -89,7 +89,8 @@ final class ComposerKeys {
         monitor = nil
     }
 
-    private func handle(_ event: NSEvent, in window: NSWindow) -> Bool {
+    /// Whether the event was used up here (internal for the tests).
+    func handle(_ event: NSEvent, in window: NSWindow) -> Bool {
         // A ⌘-click is a shortcut, not a tap.
         if event.type != .keyDown, event.type != .flagsChanged {
             tap.interrupted()
@@ -108,9 +109,11 @@ final class ComposerKeys {
         // the characters instead of sending, and a digit picks one.
         let composing = (window.firstResponder as? NSTextView)?.hasMarkedText() == true
         if takesModeKeys, !composing,
-           let which = AskSwitch.pressed(keyCode: event.keyCode, flags: flags, isTyping: model.mode == .typing,
-                                         textIsEmpty: model.text.isEmpty) {
-            model.flip(which)
+           let which = AskSwitch.pressed(typed: event.charactersIgnoringModifiers, flags: flags,
+                                         isTyping: model.mode == .typing, textIsEmpty: model.text.isEmpty,
+                                         agentMode: model.agentMode) {
+            // Held down, the key repeats: one press is one flip.
+            if !event.isARepeat { model.flip(which) }
             return true
         }
         switch Int(event.keyCode) {

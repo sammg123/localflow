@@ -128,6 +128,78 @@ final class AskConversationTests {
         #expect(surface.model.question == "Unrelated?")
     }
 
+    @Test("with the box about to open in the agent's window, no chat stays up here under it")
+    func agentWindowTakesTheBox() async {
+        let controller = makeController()
+        await ask(controller, "First?", answer: "One.")
+        controller.boxOpensElsewhere = { true }
+
+        controller.prepare(on: nil)
+
+        #expect(!surface.isVisible)
+    }
+
+    @Test("the dictation key tucks a conversation into its chip, and closes any other answer")
+    func dictationTucksAConversation() async {
+        let controller = makeController()
+        await ask(controller, "First?", answer: "One.")
+
+        controller.makeWayForDictation()
+        #expect(surface.isVisible && surface.isMinimized)
+        controller.makeWayForDictation() // already tucked: left alone
+        #expect(surface.isVisible && surface.isMinimized)
+
+        controller.setZeroMemory(true)
+        await ask(controller, "Alone?", answer: "Yes.")
+        controller.makeWayForDictation()
+        #expect(!surface.isVisible)
+    }
+
+    @Test("a reply in a chat still on screen joins it, however long it sat quiet")
+    func replyJoinsAQuietChat() async {
+        var now = Date(timeIntervalSince1970: 1_000_000)
+        let chats = AskChatStore(fileURL: nil, now: { now })
+        let controller = AskController(client: client, surface: surface, indicator: indicator, picker: picker,
+                                       capture: { _ in Data([1]) }, memoryLimit: { 5 }, chats: chats, closeHint: "")
+        await ask(controller, "Remember 27.", answer: "OK.")
+
+        now += 2 * AskChatLog.conversationGap
+        #expect(chats.currentChat == nil) // gone quiet
+        await ask(controller, "What number?", answer: "27.")
+
+        #expect(client.bodies[1].messages.map(\.content).contains("Remember 27."))
+        #expect(surface.model.earlier.map(\.question) == ["Remember 27."])
+        #expect(chats.log.chats.count == 1)
+    }
+
+    @Test("once that window is closed, a chat gone quiet is over: the next question starts a new one")
+    func closedQuietChatIsOver() async {
+        var now = Date(timeIntervalSince1970: 1_000_000)
+        let chats = AskChatStore(fileURL: nil, now: { now })
+        let controller = AskController(client: client, surface: surface, indicator: indicator, picker: picker,
+                                       capture: { _ in Data([1]) }, memoryLimit: { 5 }, chats: chats, closeHint: "")
+        await ask(controller, "Remember 27.", answer: "OK.")
+        controller.dismiss()
+
+        now += 2 * AskChatLog.conversationGap
+        await ask(controller, "What number?", answer: "No idea.")
+
+        #expect(client.bodies[1].messages.map(\.role) == ["system", "user"])
+        #expect(chats.log.chats.count == 2)
+    }
+
+    @Test("a conversation is mid-answer until the last word; a single answer never holds a reply up")
+    func midAnswer() async {
+        let controller = makeController()
+        client.tokens = ["slow ", "answer"]
+        client.tokenDelay = .milliseconds(30)
+        controller.prepare(on: nil)
+        controller.submit("First?")
+        #expect(controller.isMidAnswer)
+        await settle(controller)
+        #expect(!controller.isMidAnswer)
+    }
+
     // MARK: Zero memory
 
     @Test("with zero memory on, a question knows nothing of the one before it, in either direction")

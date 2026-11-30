@@ -256,9 +256,10 @@ final class AppController {
         controlPressWithoutRecording = false
         // The Ask window has the keyboard and sits where the dictation pill would.
         guard !askSession.phase.isOpen else { return }
-        // The voice key also closes an open answer (and cancels one on its way). A
-        // minimized one is being kept on purpose.
-        if ask.isExpanded { ask.dismiss() }
+        // The voice key also puts an open answer away: a conversation tucks into its chip,
+        // any other answer closes (one on its way is cancelled). A minimized one is being
+        // kept on purpose.
+        ask.makeWayForDictation()
         if handsFree.isOpen {
             handsFree.keyDown()
             return

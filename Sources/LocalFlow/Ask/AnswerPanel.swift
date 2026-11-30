@@ -77,6 +77,7 @@ final class AnswerPanel: BoxHost {
     private let hosting: NSHostingView<AnswerView>
     private var closeHint: String
     private var replyHint = ""
+    private var conversationCloseHint = ""
     /// Ask's box, while it's open in the window.
     private var input: ComposerModel?
     private var keys: ComposerKeys?
@@ -155,6 +156,7 @@ final class AnswerPanel: BoxHost {
             input: input ?? ComposerModel(),
             showsInput: input != nil,
             replyHint: replyHint,
+            conversationCloseHint: conversationCloseHint,
             onCopy: { [model] in
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(model.answer, forType: .string)
@@ -179,8 +181,9 @@ final class AnswerPanel: BoxHost {
         refreshView()
     }
 
-    func updateReplyHint(_ hint: String) {
-        replyHint = hint
+    func updateConversationHints(reply: String, close: String) {
+        replyHint = reply
+        conversationCloseHint = close
         refreshView()
     }
 

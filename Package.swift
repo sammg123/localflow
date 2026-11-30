@@ -9,12 +9,15 @@ let package = Package(
     dependencies: [
         // Pin exact: pre-1.0, the ASR API has changed across 0.x releases.
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.15.4"),
+        // Typesets LaTeX math natively (no web view), for formulas in Ask's answers.
+        .package(url: "https://github.com/mgriebling/SwiftMath.git", exact: "1.7.3"),
     ],
     targets: [
         .executableTarget(
             name: "LocalFlow",
             dependencies: [
                 .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "SwiftMath", package: "SwiftMath"),
             ],
             path: "Sources/LocalFlow",
             swiftSettings: [

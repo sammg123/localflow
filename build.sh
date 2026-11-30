@@ -26,6 +26,16 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 cp "$BIN" "$APP_DIR/Contents/MacOS/LocalFlow"
 cp Support/Info.plist "$APP_DIR/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP_DIR/Contents/Info.plist"
+# The math typesetter's fonts are a Swift package resource, which looks for itself beside
+# the build, not inside the app (and a signed app can't hold it where it looks). The app is
+# told where they are, and shows formulas as written if this build folder is ever removed.
+MATH_FONTS="$(swift build -c "$CONFIG" --show-bin-path)/SwiftMath_SwiftMath.bundle"
+if [ -d "$MATH_FONTS" ]; then
+    /usr/libexec/PlistBuddy -c "Add :LocalFlowMathFonts string $MATH_FONTS" "$APP_DIR/Contents/Info.plist"
+else
+    echo "    warning: math fonts not found at $MATH_FONTS; formulas will show as written"
+    /usr/libexec/PlistBuddy -c "Add :LocalFlowMathFonts string /nonexistent" "$APP_DIR/Contents/Info.plist"
+fi
 
 SIGN_ID="LocalFlow Signing"
 if security find-identity -p codesigning | grep -q "$SIGN_ID"; then

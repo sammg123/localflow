@@ -236,7 +236,7 @@ struct AnswerView: View {
             EarlierTurns(turns: model.earlier).equatable()
             if !model.question.isEmpty {
                 AnswerBlocks.question(model.question)
-                if model.phase == .answering || model.phase == .done { answerBlocks(model.answer) }
+                if model.phase == .answering || model.phase == .done { answerText }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -357,9 +357,8 @@ struct AnswerView: View {
         answerText.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.bodyHeight = $0 }
     }
 
-    private var answerText: some View { answerBlocks(model.answer) }
-
-    private func answerBlocks(_ answer: String) -> some View { AnswerBlocks.answer(answer) }
+    /// The newest answer; while it's still arriving, a drawing in it shows as on its way.
+    private var answerText: some View { AnswerBlocks.answer(model.answer, isComplete: model.phase != .answering) }
 
     private func iconButton(_ symbol: String, label: String, help: String? = nil, action: @escaping () -> Void) -> some View {
         WindowIconButton(symbol: symbol, label: label, help: help, action: action)
@@ -412,38 +411,10 @@ enum AnswerBlocks {
             .accessibilityLabel("You asked: \(question)")
     }
 
-    /// The model's words: prose, and code in its own blocks.
-    static func answer(_ answer: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(AnswerFormatter.segments(answer).enumerated()), id: \.offset) { _, segment in
-                block(segment)
-            }
-        }
-        // Drag over words to copy them; the panel takes the keyboard for Cmd+C then.
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private static func block(_ segment: AnswerFormatter.Segment) -> some View {
-        switch segment {
-        case .prose(let text):
-            Text(AnswerView.inlineMarkdown(text))
-                .font(.system(size: 15))
-                .lineSpacing(3)
-                .foregroundStyle(AnswerView.primary)
-                .fixedSize(horizontal: false, vertical: true)
-        case .code(let code):
-            Text(code)
-                .font(.system(size: 12.5, design: .monospaced))
-                .foregroundStyle(AnswerView.primary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.white.opacity(0.07))
-                )
-        }
+    /// The model's words: prose, code, tables, formulas and drawings.
+    static func answer(_ answer: String, isComplete: Bool = true) -> some View {
+        RichAnswer(answer: answer, isComplete: isComplete)
+            // Drag over words to copy them; the panel takes the keyboard for Cmd+C then.
+            .textSelection(.enabled)
     }
 }

@@ -37,9 +37,22 @@ enum AskToolPrompt {
     ask about what is on their screen now, say you can't see it this time.
 
     Answer as well as you would in the Claude app. Think the question through, lead with the answer, and \
-    be as short as the question allows and as long as it needs. The window is narrow: no tables and no \
-    headings, and put code in fenced code blocks. Do not run commands, read files or browse the web: \
-    answer from the conversation and its images.
+    be as short as the question allows and as long as it needs. Do not run commands, read files or browse \
+    the web: answer from the conversation and its images.
+
+    The window is dark and about 420 points wide, and it draws what you write: Markdown (bold, italics, \
+    lists, short headings, tables), code in fenced blocks, LaTeX math, and SVG drawings. Use them the way \
+    you would in the Claude app, whenever they make the answer clearer than sentences would.
+    - Anything with rows and columns goes in a Markdown table. A payoff matrix is a table with the column \
+    player's strategies along the top, the row player's down the first column, and that corner cell left empty.
+    - Write mathematics as LaTeX, never spelled out in plain characters: $...$ within a sentence, and $$...$$ \
+    on lines of its own for anything that deserves a line (matrices with pmatrix or bmatrix, cases, aligned \
+    steps, sums, fractions). A literal dollar sign is written \\$.
+    - When a picture explains it better (a graph, a curve, a diagram, a game tree, a layout or a design), \
+    draw it: one complete SVG in a fenced block marked svg. Give it a viewBox with a width and height no \
+    more than 420 wide, no background, lines and text in #f5f5f7 with #4da3ff for what matters most, text \
+    at 12 or larger in font-family="Helvetica", and labelled axes on a graph. Everything must be inside the \
+    SVG itself: no images, links, scripts, animation or outside fonts, or it won't be drawn.
     """
 
     /// A follow-up in a conversation Claude already holds: what it comes with, and the

@@ -1,5 +1,5 @@
 {
-  "originHash" : "4e7d8b854c8cb6b9951a95a31468a1a5af9f7be73bc9351068d898e191c0420c",
+  "originHash" : "d23cc844be1e2b07d8b82bd0ad27888e5db1a7ac9b9daa7062ab8a4b554a0920",
   "pins" : [
     {
       "identity" : "fluidaudio",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "b9d43724cbdb5a980e441fd54180964e94d470f7",
         "version" : "0.15.4"
+      }
+    },
+    {
+      "identity" : "swiftmath",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mgriebling/SwiftMath.git",
+      "state" : {
+        "revision" : "fa8244ed032f4a1ade4cb0571bf87d2f1a9fd2d7",
+        "version" : "1.7.3"
       }
     }
   ],

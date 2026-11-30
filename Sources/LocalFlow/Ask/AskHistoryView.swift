@@ -139,6 +139,7 @@ struct AskHistoryView: View {
 struct AskChatDetail: View {
     let chat: AskChat
     var onContinue: () -> Void = {}
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         transcript.safeAreaInset(edge: .bottom, spacing: 0) { continueBar }
@@ -194,9 +195,7 @@ struct AskChatDetail: View {
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                                     .fill(AnswerView.askBlue.opacity(0.12))
                             )
-                        ForEach(Array(AnswerFormatter.segments(turn.answer).enumerated()), id: \.offset) { _, segment in
-                            segmentView(segment)
-                        }
+                        RichAnswer(answer: turn.answer, palette: .system(colorScheme))
                     }
                 }
             }
@@ -204,27 +203,6 @@ struct AskChatDetail: View {
             .frame(maxWidth: 680, alignment: .leading)
             .padding(28)
             .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    @ViewBuilder
-    private func segmentView(_ segment: AnswerFormatter.Segment) -> some View {
-        switch segment {
-        case .prose(let text):
-            Text(AnswerView.inlineMarkdown(text))
-                .font(.system(size: 15))
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-        case .code(let code):
-            Text(code)
-                .font(.system(size: 12.5, design: .monospaced))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
-                )
         }
     }
 }

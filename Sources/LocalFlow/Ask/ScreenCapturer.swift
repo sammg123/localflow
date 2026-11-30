@@ -24,22 +24,53 @@ enum ScreenCapturer {
         return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
     }
 
+    /// The number macOS knows a display by.
+    static func displayID(of screen: NSScreen) -> CGDirectDisplayID? {
+        screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+
     static func capturePNG(of screen: NSScreen) async throws -> Data {
-        let key = NSDeviceDescriptionKey("NSScreenNumber")
-        guard let displayID = screen.deviceDescription[key] as? CGDirectDisplayID else {
+        guard let displayID = displayID(of: screen) else {
             throw AskError.screenCaptureFailed("no display under the mouse")
         }
         return try await capturePNG(displayID: displayID)
     }
 
-    /// Only the dragged part of its display, without LocalFlow's own windows.
-    /// (Placeholder: lands with the region picker.)
+    /// Only the dragged part of its display, without LocalFlow's own windows (so never the
+    /// canvas or the part's outline), at the display's own sharpness.
     static func capturePNG(region: ScreenRegion) async throws -> Data {
-        throw AskError.screenCaptureFailed("capturing a part of the screen isn't built yet")
+        guard let screen = NSScreen.screens.first(where: { displayID(of: $0) == region.displayID }) else {
+            throw AskError.screenCaptureFailed("the display that part was on isn't connected anymore")
+        }
+        let source = RegionCapture.sourceRect(for: region.rect, screenFrame: screen.frame)
+        guard source.width >= 1, source.height >= 1 else {
+            throw AskError.screenCaptureFailed("that part of the screen is empty")
+        }
+        let filter = try await filterWithoutLocalFlow(displayID: region.displayID).filter
+        let size = RegionCapture.outputSize(points: source.size, scale: screen.backingScaleFactor)
+        let configuration = SCStreamConfiguration()
+        configuration.sourceRect = source
+        configuration.width = size.width
+        configuration.height = size.height
+        // The pointer is wherever the drag ended, or on the Ask box: not part of the question.
+        configuration.showsCursor = false
+        return try await png(filter: filter, configuration: configuration)
     }
 
     /// The display, without LocalFlow's own windows.
     static func capturePNG(displayID: CGDirectDisplayID) async throws -> Data {
+        let (filter, display) = try await filterWithoutLocalFlow(displayID: displayID)
+        let size = AskImageSizing.fit(width: display.width, height: display.height)
+        let configuration = SCStreamConfiguration()
+        configuration.width = size.width
+        configuration.height = size.height
+        // The pointer stays in: "what is this?" usually means the thing it's on.
+        configuration.showsCursor = true
+        return try await png(filter: filter, configuration: configuration)
+    }
+
+    private static func filterWithoutLocalFlow(displayID: CGDirectDisplayID) async throws
+        -> (filter: SCContentFilter, display: SCDisplay) {
         // All windows, not just on-screen ones, so LocalFlow is listed (and left out)
         // even in the instant before the outline and pill appear.
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -48,15 +79,10 @@ enum ScreenCapturer {
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let ownApp = content.applications.filter { $0.processID == ownPID }
-        let filter = SCContentFilter(display: display, excludingApplications: ownApp, exceptingWindows: [])
+        return (SCContentFilter(display: display, excludingApplications: ownApp, exceptingWindows: []), display)
+    }
 
-        let size = AskImageSizing.fit(width: display.width, height: display.height)
-        let configuration = SCStreamConfiguration()
-        configuration.width = size.width
-        configuration.height = size.height
-        // The pointer stays in: "what is this?" usually means the thing it's on.
-        configuration.showsCursor = true
-
+    private static func png(filter: SCContentFilter, configuration: SCStreamConfiguration) async throws -> Data {
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
             throw AskError.screenCaptureFailed("couldn't encode the image")

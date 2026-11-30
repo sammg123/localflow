@@ -10,45 +10,51 @@ struct AnswerChipView: View {
     var onExpand: () -> Void = {}
     var onClose: () -> Void = {}
 
-    var body: some View {
-        HStack(spacing: 8) {
-            Button(action: onExpand) {
-                HStack(spacing: 10) {
-                    status.frame(width: 26)
-                    Text(model.question.isEmpty ? "Ask" : model.question)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(AnswerView.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(AnswerView.secondary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Show answer")
-            .accessibilityValue(statusLabel)
-            .help("Show answer (Esc)")
+    /// The ✕, and the room kept clear for it at the right end.
+    private static let closeSize: CGFloat = 20
+    private static let closeInset: CGFloat = 10
 
+    /// The whole capsule opens the answer, edge to edge; only the ✕, sitting on top of
+    /// it, does anything else.
+    var body: some View {
+        Button(action: onExpand) {
+            HStack(spacing: 10) {
+                status.frame(width: 26)
+                Text(model.question.isEmpty ? "Ask" : model.question)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(AnswerView.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(AnswerView.secondary)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, Self.closeInset + Self.closeSize + 8)
+            .frame(width: Self.size.width, height: Self.size.height)
+            .background(Capsule().fill(Color.black.opacity(0.96)))
+            .overlay(Capsule().strokeBorder(AnswerView.askBlue.opacity(0.35)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show answer")
+        .accessibilityValue(statusLabel)
+        .help("Show answer (Esc)")
+        .overlay(alignment: .trailing) {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(AnswerView.primary.opacity(0.85))
-                    .frame(width: 20, height: 20)
+                    .frame(width: Self.closeSize, height: Self.closeSize)
                     .background(Circle().fill(Color.white.opacity(0.1)))
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Close answer")
             .help("Close answer (⇧Esc)")
+            .padding(.trailing, Self.closeInset)
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 10)
-        .frame(width: Self.size.width, height: Self.size.height)
-        .background(Capsule().fill(Color.black.opacity(0.96)))
-        .overlay(Capsule().strokeBorder(AnswerView.askBlue.opacity(0.35)))
     }
 
     @ViewBuilder

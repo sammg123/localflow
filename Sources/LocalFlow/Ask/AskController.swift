@@ -240,17 +240,20 @@ final class AskController {
     private var showsConversation: Bool { answerPanel.isVisible && answerPanel.model.takesFollowUps }
 
     /// The Ask box is opening. A conversation stays up for the question to join (tucked
-    /// away, it comes back); any other answer closes, as it does for every question with
-    /// zero memory on. The model starts loading while the user talks or types, and the
-    /// screen is outlined (left out of the screenshot), or in screenshot mode becomes the
-    /// canvas.
+    /// away, it comes back), and one that was closed comes back too: the chat the next
+    /// question would join anyway is put back on screen, so it's written under what was
+    /// said. Any other answer closes, as it does for every question with zero memory on.
+    /// The model starts loading while the user talks or types, and the screen is outlined
+    /// (left out of the screenshot), or in screenshot mode becomes the canvas.
     func prepare(on screen: NSScreen?) {
-        if showsConversation, !zeroMemory, boxOpensElsewhere?() != true {
+        let carriesOn = !zeroMemory && boxOpensElsewhere?() != true
+        if showsConversation, carriesOn {
             if answerPanel.isMinimized { answerPanel.expand() }
             // Still on screen, it's still the chat being talked in, however long it sat.
             if let shownChat, chats.currentChat?.id != shownChat { chats.continueChat(shownChat) }
         } else {
             dismiss()
+            if carriesOn, !agentMode { reopenCurrentChat(on: screen) }
         }
         self.screen = screen
         let client = self.client
@@ -258,6 +261,20 @@ final class AskController {
         Task.detached(priority: .utility) { await client.preload(model: model) }
         isComposing = true
         updateOutline()
+    }
+
+    /// Puts the chat the next question joins (the one just closed, unless it's gone quiet
+    /// or a new one was started) back on screen as it was left: its last answer under
+    /// everything before it. Nothing is asked or sent.
+    private func reopenCurrentChat(on screen: NSScreen?) {
+        guard let chat = chats.currentChat else { return }
+        let turns = AnswerTurn.earlier(in: chat)
+        guard let last = turns.last else { return }
+        answerPanel.show(question: last.question, earlier: Array(turns.dropLast()), style: .conversation, on: screen)
+        answerPanel.model.answer = last.answer
+        answerPanel.model.phase = .done
+        shownChat = chat.id
+        onChange?()
     }
 
     /// The Ask window closed without sending.

@@ -105,9 +105,14 @@ struct AnswerOnScreenTests {
     @Test("the grabber makes the conversation taller from its top edge, with its bottom edge where the pill sits")
     func grabberGrowsUpward() throws {
         let (panel, window, screen) = try shown()
+        // On the pump: laying the window out again scrolls its conversation, which wakes
+        // the main loop by stopping it (see `ScreenMouse.perform`).
         defer {
-            panel.resizeReset()
-            panel.hide()
+            events.perform {
+                panel.resizeReset()
+                panel.hide()
+            }
+            events.pump(0.2)
         }
         let before = panel.frame
         // The grabber: the middle of the top edge, 8 pt down.
@@ -179,6 +184,71 @@ struct AnswerOnScreenTests {
             if let found = scrollView(in: child) { return found }
         }
         return nil
+    }
+
+    @Test("a click anywhere on the minimized answer opens it: its edges, its ends, between the words and the ✕; only the ✕ closes it")
+    func chipOpensFromAnywhere() throws {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let model = AnswerModel()
+        model.begin(question: "What does the payoff table say?", earlier: [], style: .conversation)
+        model.phase = .done
+        var expands = 0
+        var closes = 0
+        let chip = AnswerChipPanel(model: model, onExpand: { expands += 1 }, onClose: { closes += 1 })
+        chip.show(on: NSScreen.main)
+        defer { chip.hide() }
+        events.pump(0.4)
+        let frame = chip.frame
+        let window = try #require(NSApp.windows.first { $0.frame == frame && $0.isVisible })
+
+        let spots: [(String, NSPoint)] = [
+            ("the middle of the words", NSPoint(x: frame.minX + 120, y: frame.midY)),
+            ("just under the top edge", NSPoint(x: frame.minX + 120, y: frame.maxY - 3)),
+            ("just over the bottom edge", NSPoint(x: frame.minX + 120, y: frame.minY + 3)),
+            ("the left end, before the dot", NSPoint(x: frame.minX + 6, y: frame.midY)),
+            ("between the arrow and the ✕", NSPoint(x: frame.maxX - 10 - 20 - 4, y: frame.midY)),
+            ("above the ✕", NSPoint(x: frame.maxX - 20, y: frame.maxY - 4)),
+            ("the right end, past the ✕", NSPoint(x: frame.maxX - 4, y: frame.midY)),
+        ]
+        for (index, spot) in spots.enumerated() {
+            events.click(spot.1, in: window)
+            #expect(expands == index + 1, "a click on \(spot.0) didn't open it")
+        }
+        #expect(closes == 0)
+
+        events.click(NSPoint(x: frame.maxX - 10 - 10, y: frame.midY), in: window)
+        #expect(closes == 1)
+        #expect(expands == spots.count)
+    }
+
+    @Test("closed with ✕ and the Ask key pressed, the real window comes back with the chat in it, ready for the box")
+    func closedChatComesBackOnScreen() throws {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let events = self.events
+        let panel = AnswerPanel(closeHint: "Esc", pointerLocation: { events.location })
+        let store = AskChatStore(fileURL: nil)
+        store.record(question: "What does the payoff table say?", answer: "There is one: **(D,R)**.")
+        store.record(question: "And the second table?", answer: "None: no cell is a best response for both.")
+        let controller = AskController(client: FakeModelClient(), surface: panel, indicator: FakeIndicator(),
+                                       capture: { _ in Data([1, 2, 3]) }, chats: store, closeHint: "Esc")
+        defer {
+            events.perform { controller.dismiss() }
+            events.pump(0.2)
+        }
+        #expect(!panel.isVisible)
+
+        events.perform { controller.prepare(on: NSScreen.main) } // the Ask key, with the chat closed
+        events.pump(0.6)
+
+        #expect(panel.isVisible && !panel.isMinimized)
+        #expect(panel.hasConversation) // so the box opens inside it
+        #expect(panel.model.earlier.map(\.question) == ["What does the payoff table say?"])
+        #expect(panel.model.question == "And the second table?")
+        #expect(panel.model.answer == "None: no cell is a best response for both.")
+        #expect(panel.model.phase == .done)
+        #expect(panel.frame.height > 120)
     }
 
     // MARK: - Helpers

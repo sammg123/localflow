@@ -193,7 +193,7 @@ struct AnswerView: View {
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if isConversation {
-                iconButton("square.and.pencil", label: "New chat",
+                iconButton("plus", label: "New chat",
                            help: "New chat: the next question starts fresh", action: onNewChat)
             }
             iconButton("clock.arrow.circlepath", label: "Chats", help: "All your chats", action: onOpenChats)

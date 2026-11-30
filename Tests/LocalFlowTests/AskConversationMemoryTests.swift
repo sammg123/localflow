@@ -200,6 +200,103 @@ struct AskConversationMemoryTests {
         #expect(keeping.bodies.last?.messages.contains { $0.content == "Two." } == true)
     }
 
+    // MARK: Coming back to the chat that was closed
+
+    @Test("closed with ✕, the chat comes back as it was left when the box opens again, and the next question joins it")
+    func closedChatComesBack() async throws {
+        let client = KeepingFakeClient()
+        let controller = controller(client)
+        await ask(controller, "One.")
+        await ask(controller, "Two.")
+        let chat = try #require(controller.chats.currentChat?.id)
+
+        controller.dismiss() // ✕
+        #expect(!surface.isVisible)
+        controller.prepare(on: nil) // the Ask key
+
+        #expect(surface.isVisible)
+        #expect(surface.model.style == .conversation && surface.model.takesFollowUps)
+        #expect(surface.model.earlier.map(\.question) == ["One."])
+        #expect(surface.model.question == "Two.")
+        #expect(surface.model.answer == "Answer 2.")
+        #expect(surface.model.phase == .done)
+        #expect(!controller.isRunning)
+        #expect(client.bodies.count == 2) // nothing was asked to bring it back
+
+        controller.submit("Three.")
+        for _ in 0..<400 where controller.isRunning { try? await Task.sleep(for: .milliseconds(5)) }
+        #expect(controller.chats.currentChat?.id == chat)
+        #expect(controller.chats.currentChat?.turns.count == 3)
+        #expect(client.bodies[2].conversation?.resumes == true)
+        #expect(surface.model.earlier.map(\.question) == ["One.", "Two."])
+    }
+
+    @Test("after New chat there's nothing to come back to: the box opens on its own")
+    func newChatDoesNotComeBack() async {
+        let controller = controller(KeepingFakeClient())
+        await ask(controller, "One.")
+
+        controller.startNewChat()
+        controller.prepare(on: nil)
+
+        #expect(!surface.isVisible)
+    }
+
+    @Test("a closed chat stays closed with zero memory on, in agent mode, and when the box opens in the agent's window")
+    func closedChatStaysClosed() async {
+        let controller = controller(KeepingFakeClient())
+        await ask(controller, "One.")
+        controller.dismiss()
+
+        controller.setZeroMemory(true)
+        controller.prepare(on: nil)
+        #expect(!surface.isVisible)
+        controller.cancelPreparing()
+        controller.setZeroMemory(false)
+
+        controller.setAgentMode(true)
+        controller.prepare(on: nil)
+        #expect(!surface.isVisible)
+        controller.cancelPreparing()
+        controller.setAgentMode(false)
+
+        controller.boxOpensElsewhere = { true }
+        controller.prepare(on: nil)
+        #expect(!surface.isVisible)
+        controller.cancelPreparing()
+        controller.boxOpensElsewhere = nil
+
+        controller.prepare(on: nil)
+        #expect(surface.isVisible)
+    }
+
+    @Test("a chat that has gone quiet for half an hour doesn't come back: the next question starts a new one")
+    func quietChatDoesNotComeBack() async {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = AskChatStore(fileURL: nil, now: { now })
+        let controller = controller(KeepingFakeClient(), chats: store)
+        await ask(controller, "One.")
+        controller.dismiss()
+
+        now = now.addingTimeInterval(AskChatLog.conversationGap + 60)
+        controller.prepare(on: nil)
+
+        #expect(!surface.isVisible)
+    }
+
+    @Test("closing the box without sending leaves the chat that came back on screen")
+    func boxClosedLeavesTheChat() async {
+        let controller = controller(KeepingFakeClient())
+        await ask(controller, "One.")
+        controller.dismiss()
+        controller.prepare(on: nil)
+
+        controller.cancelPreparing() // Esc in the box
+
+        #expect(surface.isVisible)
+        #expect(surface.model.question == "One.")
+    }
+
     // MARK: How much goes along as text
 
     @Test("a cloud model is sent the whole chat, not the last five turns")

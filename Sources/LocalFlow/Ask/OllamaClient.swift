@@ -22,6 +22,14 @@ enum AskMemory {
     }
 }
 
+/// What a question comes with: the whole display, the part of it the user dragged out
+/// (screenshot mode), or no picture at all (screenshot mode with nothing dragged).
+enum AskSight: Equatable, Sendable {
+    case screen
+    case selection
+    case nothing
+}
+
 /// The /api/chat request Ask sends to the local Ollama server.
 struct OllamaChatBody: Encodable, Equatable {
     struct Message: Encodable, Equatable {
@@ -65,6 +73,8 @@ struct OllamaChatBody: Encodable, Equatable {
     /// LocalFlow's memory, already at the end of the system message; kept apart too so
     /// the tools can send it with the message. Never sent as a field of its own.
     let memory: String
+    /// What the newest question's picture shows, if it has one. Never sent.
+    var sight: AskSight = .screen
 
     enum CodingKeys: String, CodingKey {
         case model, messages, stream, think, options
@@ -72,7 +82,8 @@ struct OllamaChatBody: Encodable, Equatable {
     }
 
     /// `memory` is FlowMemory's section for Ask, added after the system prompt.
-    static func ask(model: String, question: String, imageBase64: String,
+    /// No image (`sight` is `.nothing`) asks in words alone.
+    static func ask(model: String, question: String, imageBase64: String?, sight: AskSight = .screen,
                     history: [AskTurn] = [], memory: String = "") -> OllamaChatBody {
         let earlier = history.flatMap { turn in
             [Message(role: "user", content: turn.question, images: nil),
@@ -83,13 +94,14 @@ struct OllamaChatBody: Encodable, Equatable {
             model: model,
             messages: [Message(role: "system", content: system, images: nil)]
                 + earlier
-                + [Message(role: "user", content: question, images: [imageBase64])],
+                + [Message(role: "user", content: question, images: imageBase64.map { [$0] })],
             stream: true,
             // Thinking mode took over 5 minutes per answer on qwen3.5:9b in testing.
             think: false,
             keepAlive: keepAlive,
             options: Options(temperature: 0.2, numCtx: 8192, numPredict: 700),
-            memory: memory
+            memory: memory,
+            sight: sight
         )
     }
 }

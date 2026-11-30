@@ -32,6 +32,12 @@ enum ScreenCapturer {
         return try await capturePNG(displayID: displayID)
     }
 
+    /// Only the dragged part of its display, without LocalFlow's own windows.
+    /// (Placeholder: lands with the region picker.)
+    static func capturePNG(region: ScreenRegion) async throws -> Data {
+        throw AskError.screenCaptureFailed("capturing a part of the screen isn't built yet")
+    }
+
     /// The display, without LocalFlow's own windows.
     static func capturePNG(displayID: CGDirectDisplayID) async throws -> Data {
         // All windows, not just on-screen ones, so LocalFlow is listed (and left out)

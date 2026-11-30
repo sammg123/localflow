@@ -114,41 +114,58 @@ struct CaptureShieldTests {
 struct CaptureShieldOnScreenTests {
     private let events = ScreenMouse()
 
-    @Test("a covered window is missing from a capture of everything on the display, and back in it once the shield is off")
+    @Test("a capture shows exactly what is behind a covered window, with no box or blank where it was; with the shield off the window is back")
     func coveredWindowIsNotCaptured() async throws {
         _ = NSApplication.shared
         let screen = try #require(NSScreen.main)
         let displayID = try #require(ScreenCapturer.displayID(of: screen))
         let rect = CGRect(x: screen.frame.minX + 120, y: screen.frame.minY + 160, width: 160, height: 120)
-        let panel = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel],
-                            backing: .buffered, defer: false)
-        panel.level = .screenSaver
-        panel.isOpaque = true
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = true
-        panel.backgroundColor = NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1)
+        // Something to be behind it: a green square a little bigger, one level down, not covered.
+        let behind = square(rect.insetBy(dx: -20, dy: -20), NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1),
+                            level: NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue - 1))
+        let panel = square(rect, NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1), level: .screenSaver)
+        panel.hasShadow = true // a real window's shadow must go too
         let shield = CaptureShield(isOn: true)
         shield.cover(panel)
+        behind.orderFrontRegardless()
         panel.orderFrontRegardless()
         events.pump(0.4)
-        defer { panel.orderOut(nil) }
+        defer {
+            panel.orderOut(nil)
+            behind.orderOut(nil)
+        }
 
-        let hidden = try await centerColor(of: rect, on: screen, displayID: displayID)
-        #expect(!isMagenta(hidden), "the covered window showed up in the capture: \(hidden)")
+        let hidden = try await colors(of: rect, on: screen, displayID: displayID)
+        #expect(hidden.allSatisfy(isGreen), "something other than what's behind the covered window was captured: \(hidden)")
 
         shield.isOn = false
         events.pump(0.4)
-        let shown = try await centerColor(of: rect, on: screen, displayID: displayID)
-        #expect(isMagenta(shown), "the capture can't see this window at all, so the check above proves nothing: \(shown)")
+        let shown = try await colors(of: rect, on: screen, displayID: displayID)
+        #expect(shown.allSatisfy(isMagenta), "the capture can't see this window at all, so the check above proves nothing: \(shown)")
+    }
+
+    private func square(_ rect: CGRect, _ color: NSColor, level: NSWindow.Level) -> NSPanel {
+        let panel = NSPanel(contentRect: rect, styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.level = level
+        panel.isOpaque = true
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.backgroundColor = color
+        return panel
+    }
+
+    private func isGreen(_ color: NSColor) -> Bool {
+        color.redComponent < 0.65 && color.greenComponent > 0.8 && color.blueComponent < 0.5 // the display shows pure green a little yellow
     }
 
     private func isMagenta(_ color: NSColor) -> Bool {
         color.redComponent > 0.8 && color.greenComponent < 0.5 && color.blueComponent > 0.8
     }
 
-    /// Captures `rect` with every window on the display in it, LocalFlow's own included,
-    /// the way a screen share or recorder would.
-    private func centerColor(of rect: CGRect, on screen: NSScreen, displayID: CGDirectDisplayID) async throws -> NSColor {
+    /// Captures `rect` with every window on the display in it, LocalFlow's own included, the
+    /// way a screen share or recorder would. Returns the middle, the corners and the edges.
+    private func colors(of rect: CGRect, on screen: NSScreen, displayID: CGDirectDisplayID) async throws -> [NSColor] {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let display = try #require(content.displays.first { $0.displayID == displayID })
         let configuration = SCStreamConfiguration()
@@ -159,7 +176,10 @@ struct CaptureShieldOnScreenTests {
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration)
         let bitmap = NSBitmapImageRep(cgImage: image)
-        let color = try #require(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2))
-        return try #require(color.usingColorSpace(.sRGB))
+        let xs = [3, bitmap.pixelsWide / 2, bitmap.pixelsWide - 4]
+        let ys = [3, bitmap.pixelsHigh / 2, bitmap.pixelsHigh - 4]
+        return try xs.flatMap { x in
+            try ys.map { y in try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)) }
+        }
     }
 }

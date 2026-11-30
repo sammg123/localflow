@@ -90,8 +90,10 @@ struct AnswerDragTests {
         panel.dragMoved(CGSize(width: visible.midX - size.width / 2 - panel.frame.minX,
                                height: panel.frame.minY - (visible.midY - size.height / 2)),
                         grabbed: grab)
-        #expect(panel.frame == NSRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2,
-                                      width: size.width, height: size.height))
+        // To the nearest point: with the Dock showing, the middle of the screen is a half.
+        #expect(abs(panel.frame.minX - (visible.midX - size.width / 2)) <= 0.5)
+        #expect(abs(panel.frame.minY - (visible.midY - size.height / 2)) <= 0.5)
+        #expect(panel.frame.size == size)
         // Off the middle, so a drop right here isn't a snap.
         mouse.location.y += 200
         panel.dragMoved(CGSize(width: 0, height: -200), grabbed: grab)

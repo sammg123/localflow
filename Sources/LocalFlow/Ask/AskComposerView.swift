@@ -51,11 +51,15 @@ struct AskComposerView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Circle().fill(tint).frame(width: 8, height: 8)
-            Text(model.title)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(AnswerView.secondary)
+            if !model.isPickingModel {
+                Text(model.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AnswerView.secondary)
+                    .lineLimit(1)
+            }
             InstantBadge(model: model)
             SwitchChips(model: model)
+            ModelPicker(model: model)
             Spacer()
             switch model.mode {
             case .voice: WaveformView(level: model.level)

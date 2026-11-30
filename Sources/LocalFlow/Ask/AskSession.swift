@@ -62,6 +62,8 @@ final class AskSession {
     private var modeWatch: AnyCancellable?
     /// Sets the box's two switches as they were left, and tells the answers as they flip.
     private var switchKeeper: AskSwitchKeeper?
+    /// Shows the box which Claude model answers, and saves a new pick.
+    private var modelKeeper: AskModelKeeper?
 
     /// Shorter clips than this are thrown away rather than transcribed into a guess.
     private static let minSpeechSamples = Int(0.3 * AudioRecorder.targetSampleRate)
@@ -71,6 +73,7 @@ final class AskSession {
     ///   - holdDelay: when a press becomes a hold; nil = never automatically (tests).
     ///   - liveInterval: how often words appear while talking; nil = off (tests).
     ///   - switches: where screenshot mode and zero memory are kept between boxes; nil = Settings.
+    ///   - models: where the Claude model picked in the box is kept; nil = Settings.
     init(mic: AskMicrophone,
          composer: ComposerSurface,
          answers: AskController,
@@ -80,7 +83,8 @@ final class AskSession {
          swallowPress: @escaping @MainActor () -> Void,
          holdDelay: Duration? = .seconds(HotkeyMonitor.tapThreshold),
          liveInterval: Duration? = .milliseconds(600),
-         switches: AskSwitchStore? = nil) {
+         switches: AskSwitchStore? = nil,
+         models: AskModelStore? = nil) {
         self.mic = mic
         self.composer = composer
         self.answers = answers
@@ -95,6 +99,7 @@ final class AskSession {
         modeWatch = composer.model.$agentMode.removeDuplicates().sink { [weak answers] agentMode in
             answers?.setAgentMode(agentMode)
         }
+        modelKeeper = AskModelKeeper(model: composer.model, store: models ?? .settings)
         switchKeeper = AskSwitchKeeper(model: composer.model, store: switches ?? .settings) { [weak answers] switches in
             answers?.setScreenshotMode(switches.screenshot)
             answers?.setZeroMemory(switches.zeroMemory)
@@ -221,6 +226,7 @@ final class AskSession {
         typedBase = ""
         // The box's mode first, so the outline (or the canvas) opens for the right one.
         composer.model.reset(mode: mode, agentMode: opensForAgent)
+        modelKeeper?.refresh()
         answers.prepare(on: screen) // closes the last answer, unless it's a chat to carry on
         if mode == .typing, let draft { composer.model.text = draft }
         draft = nil

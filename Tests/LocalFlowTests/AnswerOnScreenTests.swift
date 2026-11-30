@@ -118,6 +118,69 @@ struct AnswerOnScreenTests {
         #expect(abs(panel.frame.midX - before.midX) <= 1)
     }
 
+    @Test("a long answer is followed to its end as it's written; scrolled up, it's left where the reader put it")
+    func followsTheAnswer() throws {
+        let (panel, window, _) = try shown()
+        defer { panel.hide() }
+        let line = "Each player picks the strategy that pays most whatever the other one does. "
+        func write(_ lines: Int) {
+            panel.model.phase = .answering
+            panel.model.answer += String(repeating: line, count: lines) + "\n\n"
+            events.pump(0.5)
+        }
+        func scroll() throws -> NSScrollView { try #require(scrollView(in: window.contentView)) }
+        /// How much of the conversation is still below what shows.
+        func toEnd() throws -> CGFloat {
+            let view = try scroll()
+            let whole = view.documentView?.frame.height ?? 0
+            let showing = view.documentVisibleRect
+            return view.documentView?.isFlipped == true ? whole - showing.maxY : showing.minY
+        }
+
+        // Far more than the window shows.
+        for _ in 0..<6 {
+            write(12)
+        }
+        #expect(try scroll().documentView.map { $0.frame.height > 600 } == true)
+        #expect(try toEnd() <= OutputFollow.endSlack)
+
+        // The reader scrolls back to the top (as the system reports a swipe); more words
+        // don't pull them down again.
+        let view = try scroll()
+        let center = NotificationCenter.default
+        center.post(name: NSScrollView.willStartLiveScrollNotification, object: view)
+        view.contentView.scroll(to: .zero)
+        view.reflectScrolledClipView(view.contentView)
+        center.post(name: NSScrollView.didLiveScrollNotification, object: view)
+        center.post(name: NSScrollView.didEndLiveScrollNotification, object: view)
+        events.pump(0.3)
+        let leftAt = try toEnd()
+        #expect(leftAt > 200)
+        write(12)
+        #expect(try toEnd() > leftAt)
+
+        // The next question in the chat is followed from the start again, though the
+        // reader was left scrolled up in the last one.
+        let said = AnswerTurn(id: UUID(), question: panel.model.question, answer: panel.model.answer)
+        panel.model.phase = .done
+        panel.show(question: "And the second table?", earlier: [said], style: .conversation, on: NSScreen.main)
+        events.pump(0.5)
+        #expect(try toEnd() <= OutputFollow.endSlack) // the new question is in view
+        write(12)
+        #expect(try toEnd() <= OutputFollow.endSlack)
+    }
+
+    private func scrollView(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        if let scroll = view as? NSScrollView, scroll.documentView != nil, scroll.hasVerticalScroller || scroll.frame.height > 100 {
+            return scroll
+        }
+        for child in view.subviews {
+            if let found = scrollView(in: child) { return found }
+        }
+        return nil
+    }
+
     // MARK: - Helpers
 
     private func shown() throws -> (AnswerPanel, NSWindow, NSScreen) {

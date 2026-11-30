@@ -217,11 +217,15 @@ struct DockedBox: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Circle().fill(ComposerTint.color(agentMode: model.agentMode)).frame(width: 6, height: 6)
-                Text(model.title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(AnswerView.secondary)
+                if !model.isPickingModel {
+                    Text(model.title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AnswerView.secondary)
+                        .lineLimit(1)
+                }
                 InstantBadge(model: model)
                 SwitchChips(model: model)
+                ModelPicker(model: model)
                 Spacer()
                 switch model.mode {
                 case .voice: WaveformView(level: model.level)

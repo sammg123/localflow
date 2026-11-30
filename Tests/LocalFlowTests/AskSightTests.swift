@@ -123,7 +123,7 @@ struct AskSightPromptTests {
             .hasSuffix("The attached image is only the part of the screen the user selected. The question:\n"
                 + "what about the second one?"))
         let blind = AskToolPrompt.message(from: body(.nothing, image: nil))
-        #expect(blind.hasSuffix("\n\nThe question:\nwhat about the second one?"))
+        #expect(blind.hasSuffix("\n\nNo picture comes with this one. The question:\nwhat about the second one?"))
         #expect(!blind.lowercased().contains("image"))
         #expect(blind.contains("which is biggest?"))
     }
@@ -224,17 +224,16 @@ struct AskSightToolTests {
         ClaudeClient(executable: path, model: "claude-sonnet-5-5", configDirectory: "/tmp/localflow-claude-test")
     }
 
-    @Test("Claude's system prompt matches what the question comes with",
-          arguments: [AskSight.screen, .selection, .nothing])
-    func claudeArguments(sight: AskSight) {
-        let args = ClaudeInvocation.arguments(model: "claude-sonnet-5-5", sight: sight)
-        #expect(args.adjacentPair("--system-prompt", AskToolPrompt.instructions(for: sight)))
+    @Test("Claude's system prompt is the same whatever a question comes with: each message says what it comes with")
+    func claudeArguments() {
+        let args = ClaudeInvocation.arguments(model: "claude-sonnet-5-5")
+        #expect(args.adjacentPair("--system-prompt", AskToolPrompt.chatInstructions))
         #expect(args.adjacentPair("--tools", ""))
-    }
-
-    @Test("Claude's system prompt is the whole-screen one unless told otherwise")
-    func claudeArgumentsDefault() {
-        #expect(ClaudeInvocation.arguments(model: "m") == ClaudeInvocation.arguments(model: "m", sight: .screen))
+        let prompt = AskToolPrompt.chatInstructions
+        for said in ["whole screen", "dragged a box around", "no picture", "can't see it this time"] {
+            #expect(prompt.contains(said))
+        }
+        #expect(!prompt.contains("120 words"))
     }
 
     @Test("with no picture, Claude's message is the words alone")
@@ -258,13 +257,14 @@ struct AskSightToolTests {
 
         #expect(answer == "7")
         let args = try lines(fake.dir.appendingPathComponent("args"))
-        #expect(args.adjacentPair("--system-prompt", AskToolPrompt.instructions(for: .nothing)))
+        // The prompt has line breaks of its own, and the stand-in writes one argument a line.
+        #expect(args.joined(separator: "\n").contains("--system-prompt\n" + AskToolPrompt.chatInstructions))
         let stdin = try Data(contentsOf: fake.dir.appendingPathComponent("stdin"))
         let line = try #require(JSONSerialization.jsonObject(with: stdin) as? [String: Any])
         let message = try #require(line["message"] as? [String: Any])
         let content = try #require(message["content"] as? [[String: Any]])
         #expect(content.count == 1)
-        #expect(content[0]["text"] as? String == "The question:\nwhat is 3 + 4?")
+        #expect(content[0]["text"] as? String == "No picture comes with this one. The question:\nwhat is 3 + 4?")
     }
 
     @Test("Claude is sent a dragged part as the image, and told it's only a part")
@@ -276,7 +276,8 @@ struct AskSightToolTests {
 
         #expect(answer == "7")
         let args = try lines(fake.dir.appendingPathComponent("args"))
-        #expect(args.adjacentPair("--system-prompt", AskToolPrompt.instructions(for: .selection)))
+        // The prompt has line breaks of its own, and the stand-in writes one argument a line.
+        #expect(args.joined(separator: "\n").contains("--system-prompt\n" + AskToolPrompt.chatInstructions))
         let stdin = try Data(contentsOf: fake.dir.appendingPathComponent("stdin"))
         let line = try #require(JSONSerialization.jsonObject(with: stdin) as? [String: Any])
         let message = try #require(line["message"] as? [String: Any])

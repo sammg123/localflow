@@ -163,7 +163,7 @@ struct AskSwitchTests {
 
         model.flip(.screenshot)
         #expect(model.hint.contains("Drag"))
-        #expect(model.title == "Ask about part of your screen")
+        #expect(model.title == "Ask about a selection")
         #expect(model.placeholder.contains("drag"))
 
         model.flip(.zeroMemory)

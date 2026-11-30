@@ -175,11 +175,30 @@ enum AskEscape: Equatable {
 }
 
 enum AskLimits {
-    /// Longest question sent to the model; a bigger paste is cut here.
-    static let maxQuestionLength = 4_000
-    /// Total characters of earlier questions and answers sent along (about 3,000 tokens),
-    /// so the history plus the screenshot always fit the model's 8K context.
-    static let historyBudget = 12_000
+    /// Longest question the box takes, so a long paste (a prompt, a document) goes whole.
+    /// About 50,000 tokens.
+    static let maxQuestionLength = 200_000
+    /// Longest question the on-device model is sent; a bigger one is cut here.
+    static let localQuestionLength = 4_000
+    /// Characters of earlier questions and answers the on-device model is sent (about
+    /// 3,000 tokens), so the history plus the screenshot always fit its 8K context.
+    static let localHistoryBudget = 12_000
+    /// The same for a cloud model sent the chat as text (about 100,000 tokens).
+    static let cloudHistoryBudget = 400_000
+}
+
+extension AskEngine {
+    /// A cloud model is sent the whole chat; the on-device one only its last few turns.
+    var carriesWholeChat: Bool { self != .local }
+
+    var maxQuestionLength: Int {
+        self == .local ? AskLimits.localQuestionLength : AskLimits.maxQuestionLength
+    }
+
+    /// Characters of the chat so far that go along when it's sent as text.
+    var historyBudget: Int {
+        self == .local ? AskLimits.localHistoryBudget : AskLimits.cloudHistoryBudget
+    }
 }
 
 enum AskText {

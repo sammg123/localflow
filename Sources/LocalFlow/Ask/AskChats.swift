@@ -12,12 +12,29 @@ struct AskChatTurn: Codable, Equatable, Identifiable, Sendable {
 struct AskChat: Codable, Equatable, Identifiable, Sendable {
     let id: UUID
     let turns: [AskChatTurn]
+    /// The Claude conversation that holds every turn of this chat, pictures included, so
+    /// a follow-up only has to send itself. None when a turn was answered another way
+    /// (another engine, or as plain text): the next question then starts one from the text.
+    let claudeSession: UUID?
+
+    init(id: UUID, turns: [AskChatTurn], claudeSession: UUID? = nil) {
+        self.id = id
+        self.turns = turns
+        self.claudeSession = claudeSession
+    }
 
     var title: String { turns.first?.question ?? "" }
     var updatedAt: Date { turns.last?.askedAt ?? .distantPast }
 
-    func adding(_ turn: AskChatTurn) -> AskChat {
-        AskChat(id: id, turns: turns + [turn])
+    /// What the model is told of the chat as text: its last `limit` turns, or all of them.
+    func memory(limit: Int?) -> [AskTurn] {
+        guard limit ?? 1 > 0 else { return [] }
+        return turns.suffix(limit ?? turns.count).map { AskTurn(question: $0.question, answer: $0.answer) }
+    }
+
+    /// The chat with one more turn, held by `session` if a Claude conversation took it.
+    func adding(_ turn: AskChatTurn, session: UUID? = nil) -> AskChat {
+        AskChat(id: id, turns: turns + [turn], claudeSession: session)
     }
 }
 
@@ -42,11 +59,14 @@ struct AskChatLog: Codable, Equatable, Sendable {
         return now.timeIntervalSince(lastActive) < Self.conversationGap ? chat : nil
     }
 
-    /// What the model is shown for a follow-up: the current chat's last `limit` turns.
-    func memory(at now: Date, limit: Int) -> [AskTurn] {
-        guard limit > 0, let chat = currentChat(at: now) else { return [] }
-        return chat.turns.suffix(limit).map { AskTurn(question: $0.question, answer: $0.answer) }
+    /// What the model is shown for a follow-up: the current chat's last `limit` turns,
+    /// or with no limit all of them.
+    func memory(at now: Date, limit: Int?) -> [AskTurn] {
+        currentChat(at: now)?.memory(limit: limit) ?? []
     }
+
+    /// Every Claude conversation a chat still relies on.
+    var claudeSessions: Set<UUID> { Set(chats.compactMap(\.claudeSession)) }
 
     /// Adds a finished answer to the current chat, or as a new one.
     func recording(question: String, answer: String, at now: Date, joinsConversation: Bool = true) -> AskChatLog {
@@ -58,16 +78,20 @@ struct AskChatLog: Codable, Equatable, Sendable {
     /// the question was sent), even if another chat was picked up meanwhile. With no chat,
     /// it starts one, which becomes current unless another chat already has. Left out of
     /// the conversation (`joinsConversation` false), it's logged as a chat of its own.
+    /// `session` is the Claude conversation that took the turn, if one did.
     func recording(question: String, answer: String, at now: Date, in chat: UUID?,
-                   joinsConversation: Bool = true) -> AskChatLog {
+                   joinsConversation: Bool = true, session: UUID? = nil) -> AskChatLog {
         let turn = AskChatTurn(question: question, answer: answer, askedAt: now)
         var next = self
         if joinsConversation, let chat, let existing = chats.first(where: { $0.id == chat }) {
-            next.chats = [existing.adding(turn)] + chats.filter { $0.id != chat }
+            next.chats = [existing.adding(turn, session: session)] + chats.filter { $0.id != chat }
             if currentID == chat { next.resumedAt = nil }
             return next
         }
-        let started = AskChat(id: UUID(), turns: [turn])
+        // Only a chat's first question brings its conversation along. One left out of the
+        // chat it was asked in, or whose chat was deleted while it was being answered (its
+        // conversation went with it), is on its own.
+        let started = AskChat(id: UUID(), turns: [turn], claudeSession: joinsConversation && chat == nil ? session : nil)
         next.chats = Array(([started] + chats).prefix(Self.maxChats))
         if joinsConversation, currentChat(at: now) == nil {
             next.currentID = started.id

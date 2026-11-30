@@ -127,6 +127,8 @@ struct OllamaChatBody: Encodable, Equatable {
     let memory: String
     /// What the newest question's picture shows, if it has one. Never sent.
     var sight: AskSight = .screen
+    /// The kept conversation this question goes into, for a client that keeps them. Never sent.
+    var conversation: AskConversationUse?
 
     enum CodingKeys: String, CodingKey {
         case model, messages, stream, think, options
@@ -206,6 +208,9 @@ enum AskError: Error, Equatable {
     /// there's no reset time to show.
     case claudeOutOfUsage(resetsAt: Date?, detail: String?)
     case claude(String)
+    /// Claude failed before saying anything while being asked to continue or start a
+    /// kept conversation. The question can still be asked another way.
+    case claudeConversation(String)
 
     /// The kind of failure, for the log. Never the text inside it, which can echo what
     /// the user asked.
@@ -224,6 +229,7 @@ enum AskError: Error, Equatable {
         case .claudeSignedOut: return "claudeSignedOut"
         case .claudeOutOfUsage: return "claudeOutOfUsage"
         case .claude: return "claude"
+        case .claudeConversation: return "claudeConversation"
         }
     }
 
@@ -260,7 +266,7 @@ enum AskError: Error, Equatable {
                 ?? detail.map { " Claude says: \($0.hasSuffix(".") ? String($0.dropLast()) : $0)." } ?? ""
             return "You're out of Claude usage on the account Ask is signed in to." + when
                 + " Ask again after it resets, or switch Ask to the local model in Settings."
-        case .claude(let detail):
+        case .claude(let detail), .claudeConversation(let detail):
             return "Claude failed: \(detail)"
         }
     }
@@ -285,9 +291,16 @@ enum AskError: Error, Equatable {
 
 /// The model Ask talks to. A protocol so the flow can be exercised without a server.
 protocol AskModelClient: Sendable {
+    /// It can keep a conversation itself (see `AskConversationUse`), so a follow-up
+    /// doesn't have to carry the chat so far as text.
+    var keepsConversations: Bool { get }
     /// Load the model into memory ahead of the question, without generating anything.
     func preload(model: String) async
     func stream(_ body: OllamaChatBody) -> AsyncThrowingStream<String, Error>
+}
+
+extension AskModelClient {
+    var keepsConversations: Bool { false }
 }
 
 /// Talks to Ollama on this Mac only (127.0.0.1). Nothing leaves the machine.

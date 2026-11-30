@@ -29,6 +29,12 @@ final class ComposerModel: ObservableObject {
     @Published var screenshotMode = false
     /// Zero memory (5): every question stands alone.
     @Published var zeroMemory = false
+    /// Claude answers Ask, so the box can switch between its models.
+    @Published var picksModel = false
+    /// The Claude model in use, when it's one of the three the box offers.
+    @Published var claudeModel: AskClaudeModel?
+    /// The model chip is open, showing the three.
+    @Published var isPickingModel = false
 
     var question: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -43,7 +49,7 @@ final class ComposerModel: ObservableObject {
         case .voice: return "Listening"
         case .finishing: return "Writing it down…"
         case .typing where agentMode: return "Tell the agent what to do"
-        case .typing: return screenshotMode ? "Ask about part of your screen" : "Ask about your screen"
+        case .typing: return screenshotMode ? "Ask about a selection" : "Ask about your screen"
         }
     }
 
@@ -81,6 +87,12 @@ final class ComposerModel: ObservableObject {
         }
     }
 
+    /// A model picked from the open chip, which closes.
+    func pick(_ choice: AskClaudeModel) {
+        claudeModel = choice
+        isPickingModel = false
+    }
+
     func toggleAgentMode() {
         agentMode.toggle()
     }
@@ -99,6 +111,7 @@ final class ComposerModel: ObservableObject {
         text = ""
         level = 0
         notice = nil
+        isPickingModel = false
         self.mode = mode
         self.agentMode = agentMode
     }

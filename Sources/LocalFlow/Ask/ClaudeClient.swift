@@ -34,26 +34,44 @@ enum ClaudeInvocation {
         URL(fileURLWithPath: executable).deletingLastPathComponent().path
     }
 
-    /// Headless, streaming word by word, with no tools, no MCP servers, no slash commands
-    /// and nothing saved, so text on the screen can't get it to do anything but answer.
-    /// Low effort: answers are short and speed matters. The message comes on stdin.
-    /// The system prompt says what the question comes with: the screen, a dragged part of
-    /// it, or no picture.
-    static func arguments(model: String, sight: AskSight = .screen) -> [String] {
-        [
+    /// How hard Claude thinks before it answers. It decides per question how much of that
+    /// a question needs, so a simple one still comes back quickly.
+    static let effort = "high"
+
+    /// Headless, streaming word by word, with no tools, no MCP servers and no slash
+    /// commands, so text on the screen can't get it to do anything but answer. The message
+    /// comes on stdin. With a `conversation`, Claude Code keeps the chat itself (every
+    /// message and picture, compacted when it grows long): a new one is saved under its
+    /// id, a follow-up resumes it. With none, nothing is saved.
+    static func arguments(model: String, conversation: AskConversationUse? = nil) -> [String] {
+        let kept: [String]
+        switch conversation {
+        case nil: kept = ["--no-session-persistence"]
+        case let use? where use.resumes: kept = ["--resume", sessionName(use.id)]
+        case let use?: kept = ["--session-id", sessionName(use.id)]
+        }
+        return [
             "-p",
             "--input-format", "stream-json",
             "--output-format", "stream-json",
             "--include-partial-messages",
             "--verbose",
             "--model", model,
-            "--effort", "low",
+            "--effort", effort,
             "--tools", "",
             "--strict-mcp-config",
             "--disable-slash-commands",
-            "--no-session-persistence",
-            "--system-prompt", AskToolPrompt.instructions(for: sight),
-        ]
+            "--system-prompt", AskToolPrompt.chatInstructions,
+        ] + kept
+    }
+
+    /// A conversation's id the way Claude Code writes them: lowercase.
+    static func sessionName(_ id: UUID) -> String { id.uuidString.lowercased() }
+
+    /// What goes on stdin: a follow-up alone into a conversation that holds the rest, or
+    /// LocalFlow's memory, the chat so far as text and the question.
+    static func text(for body: OllamaChatBody) -> String {
+        body.conversation?.resumes == true ? AskToolPrompt.followUp(from: body) : AskToolPrompt.fullMessage(from: body)
     }
 
     /// One stream-json user message: the picture when the question comes with one, then
@@ -108,20 +126,27 @@ enum ClaudeStreamEvent: Equatable {
 /// just for LocalFlow. The screenshot and question go to Anthropic; the answer streams
 /// back word by word.
 struct ClaudeClient: AskModelClient {
-    static let defaultTimeout: Duration = .seconds(120)
+    /// Long enough for a hard question thought through and answered at length.
+    static let defaultTimeout: Duration = .seconds(300)
 
     private let executable: String?
     private let model: String
     private let configDirectory: String
     private let timeout: Duration
+    /// Where kept conversations are run from, so Claude Code files them in one place.
+    private let conversationsFolder: URL
 
     init(executable: String? = ClaudeInvocation.locate(), model: String,
-         configDirectory: String = ClaudeInvocation.configDirectory(), timeout: Duration = defaultTimeout) {
+         configDirectory: String = ClaudeInvocation.configDirectory(), timeout: Duration = defaultTimeout,
+         conversationsFolder: URL = AskConversations.folder()) {
         self.executable = executable
         self.model = model
         self.configDirectory = configDirectory
         self.timeout = timeout
+        self.conversationsFolder = conversationsFolder
     }
+
+    let keepsConversations = true
 
     /// Nothing to warm: the model runs at Anthropic.
     func preload(model: String) async {}
@@ -140,7 +165,22 @@ struct ClaudeClient: AskModelClient {
         }
     }
 
+    /// A failure before any word, while a kept conversation was being continued or
+    /// started, is reported as one the question can get around (see `AskConversations.plans`).
+    /// Signed out, out of usage, too slow or no tool at all would fail every way.
     private func answer(_ body: OllamaChatBody, onText: (String) -> Void) async throws {
+        var wroteText = false
+        do {
+            try await run(body) {
+                wroteText = true
+                onText($0)
+            }
+        } catch AskError.claude(let detail) where body.conversation != nil && !wroteText {
+            throw AskError.claudeConversation(detail)
+        }
+    }
+
+    private func run(_ body: OllamaChatBody, onText: (String) -> Void) async throws {
         guard let executable else { throw AskError.claudeMissing }
         guard AskTool.isValidModel(model) else {
             throw AskError.claude("the model name in Settings (\(model)) isn't valid")
@@ -152,8 +192,7 @@ struct ClaudeClient: AskModelClient {
 
         let input = dir.appendingPathComponent("message.jsonl")
         let errors = dir.appendingPathComponent("stderr.txt")
-        let message = ClaudeInvocation.input(text: AskToolPrompt.fullMessage(from: body),
-                                             imageBase64: picture?.base64)
+        let message = ClaudeInvocation.input(text: ClaudeInvocation.text(for: body), imageBase64: picture?.base64)
         guard files.createFile(atPath: input.path, contents: message, attributes: AskTool.privateFile),
               files.createFile(atPath: errors.path, contents: nil, attributes: AskTool.privateFile) else {
             throw AskError.claude("couldn't write the question to a temporary folder")
@@ -162,11 +201,11 @@ struct ClaudeClient: AskModelClient {
         let output = Pipe()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = ClaudeInvocation.arguments(model: model, sight: body.sight)
+        process.arguments = ClaudeInvocation.arguments(model: model, conversation: body.conversation)
         process.environment = ClaudeInvocation.environment(tmp: files.temporaryDirectory.path,
                                                            configDirectory: configDirectory,
                                                            toolFolder: ClaudeInvocation.folder(of: executable))
-        process.currentDirectoryURL = dir
+        process.currentDirectoryURL = body.conversation == nil ? dir : try AskConversations.makeFolder(conversationsFolder)
         process.standardInput = try FileHandle(forReadingFrom: input)
         process.standardOutput = output
         process.standardError = try FileHandle(forWritingTo: errors)

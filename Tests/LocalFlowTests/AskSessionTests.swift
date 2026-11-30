@@ -333,7 +333,7 @@ struct AskSessionTests {
         #expect(session.phase == .typing)
     }
 
-    @Test("a huge paste is cut to the question limit before it's sent")
+    @Test("a huge paste is cut to what the on-device model can read before it's sent")
     func longQuestion() async {
         let (session, _) = makeSession()
 
@@ -342,7 +342,7 @@ struct AskSessionTests {
         session.send()
         await until { !client.bodies.isEmpty }
 
-        #expect(client.bodies.last?.messages.last?.content.count == AskLimits.maxQuestionLength)
+        #expect(client.bodies.last?.messages.last?.content.count == AskLimits.localQuestionLength)
     }
 
     @Test("opening the window loads the model and outlines the screen")

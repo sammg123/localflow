@@ -80,7 +80,7 @@ final class AskController {
     private let fixedClient: AskModelClient?
     private var client: AskModelClient {
         if let fixedClient { return fixedClient }
-        switch settings.askEngine {
+        switch engine() {
         case .local: return OllamaClient()
         case .chatGPT: return CodexClient(model: settings.effectiveAskModel)
         case .claude: return ClaudeClient(model: settings.effectiveAskModel)
@@ -92,8 +92,11 @@ final class AskController {
     private let picker: RegionPicking
     private let captureScreen: ScreenCapture
     private let captureRegion: PartCapture
-    /// How many of the current chat's turns a follow-up carries (read per ask).
+    /// How many of the current chat's turns a follow-up carries on the on-device model
+    /// (read per ask). A cloud model gets the whole chat.
     private let memoryLimit: @MainActor () -> Int
+    /// The engine picked in Settings (read per ask).
+    private let engine: @MainActor () -> AskEngine
     /// LocalFlow's memory files, read fresh for every question; none in most tests.
     private let flowMemory: FlowMemory?
     private let settings = Settings.shared
@@ -140,11 +143,13 @@ final class AskController {
          capture: @escaping ScreenCapture = AskController.captureDisplay,
          captureRegion: @escaping PartCapture = { try await ScreenCapturer.capturePNG(region: $0) },
          memoryLimit: @escaping @MainActor () -> Int = { Settings.shared.askMemoryTurns },
+         engine: @escaping @MainActor () -> AskEngine = { Settings.shared.askEngine },
          memory: FlowMemory? = nil,
          chats: AskChatStore? = nil,
          closeHint: String) {
         fixedClient = client
         self.memoryLimit = memoryLimit
+        self.engine = engine
         flowMemory = memory
         self.chats = chats ?? AskChatStore(fileURL: nil)
         answerPanel = surface ?? AnswerPanel(closeHint: closeHint)
@@ -189,7 +194,10 @@ final class AskController {
     var isRunning: Bool { run != nil }
 
     /// Turns the next question carries along.
-    var rememberedTurns: Int { chats.memory(limit: memoryLimit()).count }
+    var rememberedTurns: Int { chats.memory(limit: turnLimit).count }
+
+    /// The on-device model reads only the last few turns; a cloud model the whole chat.
+    private var turnLimit: Int? { engine().carriesWholeChat ? nil : memoryLimit() }
 
     /// The next question starts a new chat; the history keeps the old one.
     func forgetConversation() {
@@ -309,7 +317,7 @@ final class AskController {
     /// screen, unless zero memory is on: then it goes alone and shows alone.
     func submit(_ question: String) {
         let question = String(question.trimmingCharacters(in: .whitespacesAndNewlines)
-            .prefix(AskLimits.maxQuestionLength))
+            .prefix(engine().maxQuestionLength))
         let look = look()
         isComposing = false
         guard !question.isEmpty else {
@@ -356,33 +364,66 @@ final class AskController {
     }
 
     /// What the model is sent. With zero memory that's the question (and its picture)
-    /// alone: none of the chat, none of the memory files.
-    private func request(question: String, png: Data?, sight: AskSight, isFresh: Bool) -> OllamaChatBody {
+    /// alone: none of the chat, none of the memory files. `conversation` is the kept
+    /// conversation it goes into, for an engine that keeps them; the chat so far goes
+    /// along as text too, for when that conversation has to be started from it.
+    /// `chat` is the one the question was asked in, which another may have replaced as
+    /// the current one by now.
+    private func request(question: String, png: Data?, sight: AskSight, isFresh: Bool, chat: AskChat?,
+                         conversation: AskConversationUse?) -> OllamaChatBody {
         let history = isFresh ? []
-            : AskMemory.fitting(chats.memory(limit: memoryLimit()), budget: AskLimits.historyBudget)
-        return OllamaChatBody.ask(model: settings.effectiveAskModel, question: question,
-                                  imageBase64: png?.base64EncodedString(), sight: sight, history: history,
-                                  memory: isFresh ? "" : flowMemory?.promptSection(for: .ask) ?? "")
+            : AskMemory.fitting(chat?.memory(limit: turnLimit) ?? [], budget: engine().historyBudget)
+        var body = OllamaChatBody.ask(model: settings.effectiveAskModel, question: question,
+                                      imageBase64: png?.base64EncodedString(), sight: sight, history: history,
+                                      memory: isFresh ? "" : flowMemory?.promptSection(for: .ask) ?? "")
+        body.conversation = conversation
+        return body
     }
 
     /// A finished answer goes in the chat it was asked in, and its notes in the memory
-    /// files. Never called with zero memory on.
-    private func keep(question: String, reply: (visible: String, notes: [RememberTags.Note]), askedIn: AskChat.ID?, epoch: Int) {
-        chats.record(question: question, answer: reply.visible, in: askedIn, joinsConversation: epoch == memoryEpoch)
+    /// files. `session` is the kept conversation that took it, if one did. Never called
+    /// with zero memory on.
+    private func keep(question: String, reply: (visible: String, notes: [RememberTags.Note]), askedIn: AskChat.ID?,
+                      epoch: Int, session: UUID?) {
+        chats.record(question: question, answer: reply.visible, in: askedIn, joinsConversation: epoch == memoryEpoch,
+                     session: session)
         // The chat just added to is the first in the log.
         if epoch == memoryEpoch { shownChat = chats.log.chats.first?.id }
         flowMemory?.remember(RememberTags.allowed(reply.notes, question: question))
     }
 
+    /// Streams one answer into the window. Returns everything the engine sent (remember
+    /// tags included; the window shows it without them), or nil when a newer question
+    /// took over meanwhile.
+    private func stream(_ body: OllamaChatBody, from client: AskModelClient, isCurrent: () -> Bool,
+                        onFirstWord: () -> Void) async throws -> String? {
+        let model = answerPanel.model
+        var raw = ""
+        for try await token in client.stream(body) {
+            guard isCurrent() else { return nil }
+            if raw.isEmpty {
+                onFirstWord()
+                model.phase = .answering
+                updateOutline()
+            }
+            raw += token
+            model.answer = RememberTags.split(raw).visible
+        }
+        return isCurrent() ? raw : nil
+    }
+
     /// - Parameter isFresh: zero memory. Nothing earlier goes along (no chat, no memory
-    ///   files) and nothing is kept (no chat log, no notes).
+    ///   files) and nothing is kept (no chat log, no notes, no kept conversation).
     private func respond(question: String, generation: Int, look: Look, isFresh: Bool) async {
         let model = answerPanel.model
         let isCurrent = { [weak self] in self?.generation == generation && !Task.isCancelled }
         let started = ContinuousClock.now
         let epoch = memoryEpoch
-        // The answer belongs to the chat it was asked in, even if another is picked up meanwhile.
-        let askedIn = chats.currentChat?.id
+        // The answer belongs to the chat it was asked in, even if another is picked up
+        // meanwhile. (A question cancelled or failed partway stays in the kept conversation
+        // though it's not in the chat: Claude then knows a little more than the chat shows,
+        // never less.)
+        let askedIn = chats.currentChat
         func fail(_ message: String) {
             guard isCurrent() else { return }
             model.phase = .failed(message)
@@ -401,34 +442,42 @@ final class AskController {
         guard isCurrent() else { return }
         model.phase = .thinking
 
-        let body = request(question: question, png: png, sight: look.sight, isFresh: isFresh)
+        let client = self.client
+        let plans = AskConversations.plans(session: askedIn?.claudeSession, keepsConversations: client.keepsConversations,
+                                           isFresh: isFresh)
         var firstToken: Duration?
-        // Everything the engine sent, remember tags included; the bubble shows it without them.
-        var raw = ""
-        do {
-            for try await token in client.stream(body) {
-                guard isCurrent() else { return }
-                if firstToken == nil {
-                    firstToken = started.duration(to: .now)
-                    model.phase = .answering
-                    updateOutline()
-                }
-                raw += token
-                model.answer = RememberTags.split(raw).visible
+        for (attempt, plan) in plans.enumerated() {
+            let body = request(question: question, png: png, sight: look.sight, isFresh: isFresh, chat: askedIn,
+                               conversation: plan)
+            // A conversation started for this question that no chat ends up holding (it
+            // failed, was cancelled, or was logged apart) is deleted, picture included.
+            defer {
+                if let plan, !plan.resumes { chats.dropSession(plan.id) }
             }
-            guard isCurrent() else { return }
-            let reply = RememberTags.split(raw)
-            guard !reply.visible.isEmpty else {
-                fail("The model sent back an empty answer. Ask again.")
+            do {
+                guard let raw = try await stream(body, from: client, isCurrent: isCurrent,
+                                                 onFirstWord: { firstToken = started.duration(to: .now) }) else { return }
+                let reply = RememberTags.split(raw)
+                guard !reply.visible.isEmpty else {
+                    fail("The model sent back an empty answer. Ask again.")
+                    return
+                }
+                model.phase = .done
+                if !isFresh { keep(question: question, reply: reply, askedIn: askedIn?.id, epoch: epoch, session: plan?.id) }
+                FlowLog.shared.write("ask answered: question \(question.count) chars, image \((png?.count ?? 0) / 1024) KB, "
+                    + "first token \(firstToken.map { "\($0)" } ?? "-"), \(model.answer.count) chars in \(started.duration(to: .now))")
+                return
+            } catch AskError.claudeConversation where attempt < plans.count - 1 {
+                // Nothing was said yet, so the question can go another way.
+                guard isCurrent() else { return }
+                FlowLog.shared.write("ask kept conversation failed (\(plan?.resumes == true ? "continuing" : "starting")), asking another way")
+            } catch is CancellationError {
+                return // a newer question took over
+            } catch {
+                FlowLog.shared.write("ask failed: \((error as? AskError)?.logName ?? String(describing: type(of: error)))")
+                fail((error as? AskError)?.message ?? error.localizedDescription)
                 return
             }
-            model.phase = .done
-            if !isFresh { keep(question: question, reply: reply, askedIn: askedIn, epoch: epoch) }
-            FlowLog.shared.write("ask answered: question \(question.count) chars, image \((png?.count ?? 0) / 1024) KB, "
-                + "first token \(firstToken.map { "\($0)" } ?? "-"), \(model.answer.count) chars in \(started.duration(to: .now))")
-        } catch {
-            FlowLog.shared.write("ask failed: \((error as? AskError)?.logName ?? String(describing: type(of: error)))")
-            fail((error as? AskError)?.message ?? error.localizedDescription)
         }
     }
 }

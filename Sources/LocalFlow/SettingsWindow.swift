@@ -117,14 +117,16 @@ struct SettingsView: View {
             case .claude:
                 TextField("Claude model:", text: $settings.askClaudeModel, prompt: Text(AskEngine.claude.defaultModel))
                 ClaudeAccountRow()
-                Text("Sends the screenshot and your question to Anthropic on your Claude plan, through Claude Code with a sign-in that's only for LocalFlow, so it can be a different account from your own Claude Code. Dictation still stays on this Mac.")
+                Text("Sends the screenshot and your question to Anthropic on your Claude plan, through Claude Code with a sign-in that's only for LocalFlow, so it can be a different account from your own Claude Code. Opus, Sonnet and Haiku can also be picked in the Ask window. A chat is one Claude conversation: it remembers everything said and every picture sent in it, and shortens the oldest parts by itself if it gets very long. That conversation is kept on this Mac until you delete the chat. Dictation still stays on this Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Stepper(value: $settings.askMemoryTurns, in: 0...20) {
-                Text(settings.askMemoryTurns == 0
-                     ? "Follow-ups carry nothing from earlier in the chat"
-                     : "Follow-ups carry the chat's last \(settings.askMemoryTurns) questions")
+            if settings.askEngine == .local {
+                Stepper(value: $settings.askMemoryTurns, in: 0...20) {
+                    Text(settings.askMemoryTurns == 0
+                         ? "Follow-ups carry nothing from earlier in the chat"
+                         : "Follow-ups carry the chat's last \(settings.askMemoryTurns) questions")
+                }
             }
             Text("Tap to type, tap again to talk (and again to stop), or hold to talk while held. Your question shows in the Ask window and nothing is sent until you press Return or the send button. The model picked above reads a screenshot and answers in a window that keeps the conversation, with a reply box under it; the voice key or ✕ closes it. In the Ask window, 4 turns on screenshot mode (Ask sees only what you drag a box around, or nothing) and 5 turns on zero memory (every question stands alone and nothing is saved). Otherwise every chat is saved on this Mac only, so you can look back through and search them. A chat ends after 30 minutes quiet or when you start a new one.")
                 .font(.caption)

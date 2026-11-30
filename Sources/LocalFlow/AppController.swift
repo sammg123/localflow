@@ -56,6 +56,8 @@ final class AppController {
     var agentPanel: AgentPanel!
     /// Keeps the agent's connected servers current as connectors change.
     var connectorWatch: AnyCancellable?
+    /// Clears kept Ask conversations no chat refers to, every hour.
+    var askSweep: Timer?
     var connectorRefreshes = 0
     var menuBar: MenuBarController!
     var hud: HUDPanel!

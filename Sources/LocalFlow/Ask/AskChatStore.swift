@@ -28,18 +28,35 @@ final class AskChatStore: ObservableObject {
         canSave = loaded.canSave
     }
 
+    /// Kept conversations no chat relies on any more (its chat was deleted, or moved to a
+    /// new one), so they can be deleted too.
+    var onSessionsDropped: ((Set<UUID>) -> Void)?
+
+    /// The chat file is there but couldn't be read, so the log on hand isn't the whole
+    /// story: nothing may be cleared on its say-so.
+    var isIncomplete: Bool { !canSave }
+
+    /// A kept conversation that never made it into a chat (its question was cancelled,
+    /// failed, or was answered another way) can go too.
+    func dropSession(_ id: UUID) {
+        guard !log.claudeSessions.contains(id) else { return }
+        onSessionsDropped?([id])
+    }
+
     var currentChat: AskChat? { log.currentChat(at: now()) }
 
-    func memory(limit: Int) -> [AskTurn] { log.memory(at: now(), limit: limit) }
+    /// The current chat's last `limit` turns, or all of them with no limit.
+    func memory(limit: Int?) -> [AskTurn] { log.memory(at: now(), limit: limit) }
 
     func record(question: String, answer: String, joinsConversation: Bool = true) {
         update(log.recording(question: question, answer: answer, at: now(), joinsConversation: joinsConversation))
     }
 
     /// Into the chat the question was asked in (see `AskChatLog.recording(...in:)`).
-    func record(question: String, answer: String, in chat: UUID?, joinsConversation: Bool = true) {
+    func record(question: String, answer: String, in chat: UUID?, joinsConversation: Bool = true,
+                session: UUID? = nil) {
         update(log.recording(question: question, answer: answer, at: now(), in: chat,
-                             joinsConversation: joinsConversation))
+                             joinsConversation: joinsConversation, session: session))
     }
 
     func startNewChat() { update(log.startingNewChat()) }
@@ -52,8 +69,10 @@ final class AskChatStore: ObservableObject {
 
     private func update(_ next: AskChatLog) {
         guard next != log else { return }
+        let dropped = log.claudeSessions.subtracting(next.claudeSessions)
         log = next
         save()
+        if !dropped.isEmpty { onSessionsDropped?(dropped) }
     }
 
     /// Waits for saves already queued (quitting, tests).

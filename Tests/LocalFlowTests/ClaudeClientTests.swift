@@ -66,20 +66,21 @@ struct ClaudeClientTests {
 
     // MARK: How it's run
 
-    @Test("runs headless with no tools, no MCP servers, no slash commands and no saved session")
+    @Test("runs headless with no tools, no MCP servers and no slash commands; with no kept conversation nothing is saved")
     func arguments() {
         let args = ClaudeInvocation.arguments(model: "claude-sonnet-5-5")
         #expect(args.first == "-p")
         #expect(args.adjacentPair("--input-format", "stream-json"))
         #expect(args.adjacentPair("--output-format", "stream-json"))
         #expect(args.adjacentPair("--model", "claude-sonnet-5-5"))
-        #expect(args.adjacentPair("--effort", "low"))
+        #expect(args.adjacentPair("--effort", "high")) // it thinks before it answers
         #expect(args.adjacentPair("--tools", ""))
         for flag in ["--include-partial-messages", "--verbose", "--strict-mcp-config",
                      "--disable-slash-commands", "--no-session-persistence"] {
             #expect(args.contains(flag))
         }
-        #expect(args.adjacentPair("--system-prompt", AskToolPrompt.instructions))
+        #expect(args.adjacentPair("--system-prompt", AskToolPrompt.chatInstructions))
+        #expect(!args.contains("--resume") && !args.contains("--session-id"))
         #expect(!args.contains("--dangerously-skip-permissions"))
         #expect(!args.contains("--mcp-config"))
     }
@@ -141,7 +142,138 @@ struct ClaudeClientTests {
         #expect(text.contains("which is biggest?"))
         #expect(text.contains("The first bar, at 42."))
         #expect(text.hasSuffix("what about the second one?"))
-        #expect(!text.contains(AskToolPrompt.instructions))
+        #expect(!text.contains(AskToolPrompt.chatInstructions))
+    }
+
+    // MARK: A conversation Claude keeps
+
+    @Test("a chat's first question is saved as a conversation under its id; a follow-up resumes it; neither turns saving off")
+    func conversationArguments() {
+        let id = UUID()
+        let started = ClaudeInvocation.arguments(model: "claude-sonnet-5-5", conversation: AskConversationUse(id: id, resumes: false))
+        #expect(started.adjacentPair("--session-id", id.uuidString.lowercased()))
+        #expect(!started.contains("--resume") && !started.contains("--no-session-persistence"))
+
+        let resumed = ClaudeInvocation.arguments(model: "claude-opus-5-5", conversation: AskConversationUse(id: id, resumes: true))
+        #expect(resumed.adjacentPair("--resume", id.uuidString.lowercased()))
+        #expect(resumed.adjacentPair("--model", "claude-opus-5-5")) // the model can change mid-chat
+        #expect(!resumed.contains("--session-id") && !resumed.contains("--no-session-persistence"))
+        // Tools stay off and the prompt stays the same on every turn.
+        for args in [started, resumed] {
+            #expect(args.adjacentPair("--tools", ""))
+            #expect(args.adjacentPair("--system-prompt", AskToolPrompt.chatInstructions))
+        }
+    }
+
+    @Test("a follow-up into a kept conversation sends only itself; a new conversation is told the chat so far")
+    func conversationText() {
+        var follow = body
+        follow.conversation = AskConversationUse(id: UUID(), resumes: true)
+        let alone = ClaudeInvocation.text(for: follow)
+        #expect(alone == "The attached image is the screen right now. The question:\nwhat about the second one?")
+        #expect(!alone.contains("which is biggest?"))
+
+        var fresh = body
+        fresh.conversation = AskConversationUse(id: UUID(), resumes: false)
+        #expect(ClaudeInvocation.text(for: fresh).contains("which is biggest?"))
+        #expect(ClaudeInvocation.text(for: body).contains("which is biggest?"))
+    }
+
+    /// The stand-in also notes the folder it was run from.
+    private func fakeClaudeNotingFolder(lines: [String], exitCode: Int = 0) throws -> (path: String, dir: URL) {
+        let fake = try fakeClaude(lines: lines, exitCode: exitCode)
+        let script = try String(contentsOfFile: fake.path, encoding: .utf8)
+            .replacingOccurrences(of: "cat <<'LINES'", with: "pwd > \"\(fake.dir.path)/cwd\"\ncat <<'LINES'")
+        try script.write(toFile: fake.path, atomically: true, encoding: .utf8)
+        return fake
+    }
+
+    private func keeping(_ path: String, in folder: URL) -> ClaudeClient {
+        ClaudeClient(executable: path, model: "claude-sonnet-5-5", configDirectory: "/tmp/localflow-claude-test",
+                     conversationsFolder: folder)
+    }
+
+    @Test("a kept conversation is run from Ask's own folder, resumed by id, and sent only the follow-up")
+    func resumesAConversation() async throws {
+        let fake = try fakeClaudeNotingFolder(lines: [delta("17."), result()])
+        let folder = fake.dir.appendingPathComponent(AskConversations.folderName)
+        let id = UUID()
+        var follow = body
+        follow.conversation = AskConversationUse(id: id, resumes: true)
+
+        var chunks: [String] = []
+        for try await chunk in keeping(fake.path, in: folder).stream(follow) { chunks.append(chunk) }
+
+        #expect(chunks == ["17."])
+        let args = try String(contentsOf: fake.dir.appendingPathComponent("args"), encoding: .utf8)
+        #expect(args.contains("--resume\n\(id.uuidString.lowercased())\n"))
+        #expect(!args.contains("--no-session-persistence"))
+        let cwd = try String(contentsOf: fake.dir.appendingPathComponent("cwd"), encoding: .utf8)
+        #expect(cwd.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(AskConversations.folderName))
+        let stdin = try String(contentsOf: fake.dir.appendingPathComponent("stdin"), encoding: .utf8)
+        #expect(stdin.contains("what about the second one?"))
+        #expect(!stdin.contains("which is biggest?"))
+        let mode = try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int
+        #expect(mode == 0o700)
+    }
+
+    @Test("with no kept conversation it runs from a throwaway folder, as before")
+    func plainRunsElsewhere() async throws {
+        let fake = try fakeClaudeNotingFolder(lines: [delta("17."), result()])
+        let folder = fake.dir.appendingPathComponent(AskConversations.folderName)
+
+        for try await _ in keeping(fake.path, in: folder).stream(body) {}
+
+        let cwd = try String(contentsOf: fake.dir.appendingPathComponent("cwd"), encoding: .utf8)
+        #expect(!cwd.contains(AskConversations.folderName))
+        #expect(cwd.contains(AskTool.folderPrefix))
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test("a conversation that can't be continued fails in a way the question can get around; a plain ask fails as before")
+    func lostConversation() async throws {
+        let fake = try fakeClaude(lines: [result(error: "No conversation found with session ID: abc")], exitCode: 1)
+        var follow = body
+        follow.conversation = AskConversationUse(id: UUID(), resumes: true)
+        let folder = fake.dir.appendingPathComponent(AskConversations.folderName)
+
+        await #expect(throws: AskError.claudeConversation("No conversation found with session ID: abc")) {
+            for try await _ in keeping(fake.path, in: folder).stream(follow) {}
+        }
+        await #expect(throws: AskError.claude("No conversation found with session ID: abc")) {
+            for try await _ in keeping(fake.path, in: folder).stream(body) {}
+        }
+        #expect(AskError.claudeConversation("x").message == AskError.claude("x").message)
+        #expect(AskError.claudeConversation("x").logName == "claudeConversation")
+    }
+
+    @Test("signed out or out of usage fails the same with a kept conversation: no other way would work")
+    func conversationKeepsRealFailures() async throws {
+        let fake = try fakeClaude(lines: [authFailed, result(error: "Not logged in · Please run /login")], exitCode: 1)
+        var follow = body
+        follow.conversation = AskConversationUse(id: UUID(), resumes: true)
+
+        await #expect(throws: AskError.claudeSignedOut) {
+            for try await _ in keeping(fake.path, in: fake.dir.appendingPathComponent("c")).stream(follow) {}
+        }
+    }
+
+    @Test("once words have arrived, a failure is not one to retry: the answer would be said twice")
+    func failureAfterWordsIsNotRetried() async throws {
+        let fake = try fakeClaude(lines: [delta("The second"), result(error: "overloaded")], exitCode: 1)
+        var follow = body
+        follow.conversation = AskConversationUse(id: UUID(), resumes: true)
+
+        await #expect(throws: AskError.claude("overloaded")) {
+            for try await _ in keeping(fake.path, in: fake.dir.appendingPathComponent("c")).stream(follow) {}
+        }
+    }
+
+    @Test("Claude keeps conversations; it gets five minutes to think and answer")
+    func keepsConversations() {
+        #expect(client("/nonexistent").keepsConversations)
+        #expect(!FakeModelClient().keepsConversations)
+        #expect(ClaudeClient.defaultTimeout == .seconds(300))
     }
 
     // MARK: Reading what comes back

@@ -12,8 +12,23 @@ extension AppController {
         memory.ensureFiles()
         // A question (and its picture) a crash or a force quit left in a temporary folder.
         AskTool.removeLeftovers(now: .distantFuture)
-        ask = AskController(memory: memory, chats: AskChatStore(fileURL: AskChatStore.defaultURL),
-                            closeHint: askCloseHint)
+        let chats = AskChatStore(fileURL: AskChatStore.defaultURL)
+        // A deleted chat takes its kept conversation with it, pictures included.
+        let cleaner = DispatchQueue(label: "LocalFlow.ask-conversations", qos: .utility)
+        chats.onSessionsDropped = { dropped in cleaner.async { AskConversations.forget(dropped) } }
+        // And one no chat ever held (a question cancelled as its file was being written):
+        // at launch, then every hour, since LocalFlow can run for weeks.
+        let sweep: @MainActor () -> Void = { [weak chats] in
+            // An unreadable chat file lists no conversations, and every one of them is still wanted.
+            guard let chats, !chats.isIncomplete else { return }
+            let kept = chats.log.claudeSessions
+            cleaner.async { AskConversations.forgetStrays(keeping: kept) }
+        }
+        sweep()
+        askSweep = Timer.scheduledTimer(withTimeInterval: AskConversations.strayAge, repeats: true) { _ in
+            MainActor.assumeIsolated(sweep)
+        }
+        ask = AskController(memory: memory, chats: chats, closeHint: askCloseHint)
         askChats = AskHistoryWindowController(store: ask.chats) { [weak self] id in self?.continueAskChat(id) }
         let composer = AskComposerPanel()
         let panel = AgentPanel()

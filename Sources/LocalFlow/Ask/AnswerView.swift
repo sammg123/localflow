@@ -130,7 +130,6 @@ struct AnswerView: View {
     static let secondary = Color(red: 0.63, green: 0.63, blue: 0.65) // #a1a1a6
     static let askBlue = Color(red: 0.04, green: 0.52, blue: 1.0)    // #0a84ff
     /// The newest question's place in the conversation, to scroll to.
-    private static let newestID = "newest"
 
     private var isConversation: Bool { model.style == .conversation }
     private var boxIsOpen: Bool { isConversation && showsInput }
@@ -214,24 +213,17 @@ struct AnswerView: View {
         if !scrolls {
             transcriptText
         } else if model.bodyHeight > 0 {
-            ScrollViewReader { proxy in
-                ScrollView { measuredTranscript }
-                    .frame(height: model.shownTranscriptHeight)
-                    .onAppear { showNewest(proxy) }
-                    .onChange(of: model.question) { showNewest(proxy) }
-                    .onChange(of: model.earlier.count) { showNewest(proxy) }
+            // Like a chat: the newest words stay in view as they arrive, unless you've
+            // scrolled up to read something earlier.
+            FollowingScroll(words: model.answer, restart: [model.question, "\(model.earlier.count)"]) {
+                measuredTranscript
             }
+            .frame(height: model.shownTranscriptHeight)
         } else {
             measuredTranscript
                 .frame(maxHeight: TranscriptHeight.fitLimit, alignment: .top)
                 .clipped()
         }
-    }
-
-    /// The newest question goes to the top of what's showing, so its answer reads from
-    /// its first line as it arrives. Once the layout has caught up.
-    private func showNewest(_ proxy: ScrollViewProxy) {
-        Task { @MainActor in proxy.scrollTo(Self.newestID, anchor: .top) }
     }
 
     private var measuredTranscript: some View {
@@ -243,7 +235,7 @@ struct AnswerView: View {
             // On their own, so the words arriving below don't lay them all out again.
             EarlierTurns(turns: model.earlier).equatable()
             if !model.question.isEmpty {
-                AnswerBlocks.question(model.question).id(Self.newestID)
+                AnswerBlocks.question(model.question)
                 if model.phase == .answering || model.phase == .done { answerBlocks(model.answer) }
             }
         }
@@ -328,7 +320,7 @@ struct AnswerView: View {
             if isConversation {
                 EmptyView() // in the transcript, under its question
             } else if scrolls, model.bodyHeight > 0 {
-                ScrollView { measuredAnswer }
+                FollowingScroll(words: model.answer, restart: model.question) { measuredAnswer }
                     .frame(height: min(model.bodyHeight, AnswerPanel.maxBodyHeight))
             } else if scrolls {
                 measuredAnswer

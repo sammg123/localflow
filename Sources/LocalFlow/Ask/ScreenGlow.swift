@@ -39,6 +39,7 @@ final class ScreenGlow {
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
+        CaptureShield.shared.cover(panel)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         hosting = NSHostingView(rootView: GlowView(color: tint.color, pulses: pulses))
         hosting.sizingOptions = [] // always exactly the screen's frame

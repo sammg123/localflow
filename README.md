@@ -136,6 +136,7 @@ First run:
 - Ask chats are saved to disk (see Ask → Chats) so they can be searched; delete any from Ask Chats. Questions asked with zero memory on (5 in the Ask window) are never saved.
 - The agent and Instant Edits send what they work with to Anthropic; see Agent above.
 - Pasteboard entries are marked `org.nspasteboard.ConcealedType` so clipboard managers skip them.
+- LocalFlow's floating windows (the Ask window, its answers and corner chip, the outline, the screenshot-mode canvas, the agent, the pill, Ask Chats) are left out of screen shares, recordings and screenshots, so a question you ask mid-call isn't broadcast. Settings → General → "Keep LocalFlow out of screen shares and recordings" turns that off, for when you want a screenshot of LocalFlow itself. It covers the pixels only: Settings, the menu bar menu (which lists recent dictations and chats), file pickers and LocalFlow's entry in the list of running apps stay visible, and a capture tool that ignores the system's flag would still see the windows.
 
 ## Feature parity vs Wispr Flow
 

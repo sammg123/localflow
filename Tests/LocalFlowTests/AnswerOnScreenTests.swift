@@ -133,6 +133,7 @@ struct AnswerOnScreenTests {
         events.pump(0.6)
         let frame = panel.frame
         let window = try #require(NSApp.windows.first { $0.frame == frame && $0.isVisible })
+        #expect(CaptureShield.shared.covers(window)) // left out of screen shares and recordings
         return (panel, window, screen)
     }
 

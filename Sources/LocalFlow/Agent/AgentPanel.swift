@@ -231,6 +231,7 @@ final class AgentPanel: BoxHost {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
+        CaptureShield.shared.cover(panel)
         panel.becomesKeyOnlyIfNeeded = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         hosting = FirstClickHostingView(rootView: AgentPanelView(model: model, input: ComposerModel()))

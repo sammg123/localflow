@@ -182,6 +182,13 @@ struct SettingsView: View {
             Text("Off = history lives only in memory and vanishes on quit.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+
+            Divider()
+
+            Toggle("Keep LocalFlow out of screen shares and recordings", isOn: $settings.hideFromCapture)
+            Text("The Ask window, its answers, the outline, the agent and the pill are left out of what you share, record or screenshot. You still see them. Off = they show up like any other window. Settings, menus, file pickers and LocalFlow in the list of running apps are not hidden.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .padding(.vertical, 8)
         .onChange(of: settings.hotkey) { _, newValue in

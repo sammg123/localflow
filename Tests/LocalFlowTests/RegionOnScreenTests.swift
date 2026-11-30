@@ -29,6 +29,7 @@ struct RegionOnScreenTests {
         #expect(window.frame == display.frame)
         #expect(window.level.rawValue == NSWindow.Level.screenSaver.rawValue - 1)
         #expect(!window.canBecomeKey)
+        #expect(CaptureShield.shared.covers(window)) // left out of screen shares and recordings
         #expect(!window.isKeyWindow)
         #expect(!window.ignoresMouseEvents)
         #expect(!NSApp.isActive)

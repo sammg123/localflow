@@ -145,6 +145,7 @@ struct AgentPanelOnScreenTests {
         panel.show(on: screen)
         pump(0.6)
         let window = try #require(NSApp.windows.first { $0.isVisible && $0.frame == panel.frame })
+        #expect(CaptureShield.shared.covers(window)) // left out of screen shares and recordings
         return (panel, window, screen)
     }
 

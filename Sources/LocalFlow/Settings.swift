@@ -215,6 +215,14 @@ final class Settings: ObservableObject {
         didSet { defaults.set(askTranscriptHeight, forKey: "askTranscriptHeight") }
     }
 
+    /// LocalFlow's floating windows are left out of screen shares, recordings and screenshots.
+    @Published var hideFromCapture: Bool {
+        didSet {
+            defaults.set(hideFromCapture, forKey: CaptureShield.defaultsKey)
+            CaptureShield.shared.isOn = hideFromCapture
+        }
+    }
+
     static let defaultAskModel = AskEngine.local.defaultModel
     static let defaultAgentModel = "claude-opus-5-5"
 
@@ -261,5 +269,6 @@ final class Settings: ObservableObject {
         askTranscriptHeight = defaults.object(forKey: "askTranscriptHeight") as? Double ?? 0
         agentModel = defaults.string(forKey: "agentModel") ?? Self.defaultAgentModel
         agentAlwaysAllow = defaults.object(forKey: "agentAlwaysAllow") as? Bool ?? false
+        hideFromCapture = CaptureShield.saved(in: defaults)
     }
 }

@@ -102,7 +102,9 @@ struct AskComposerOnScreenTests {
     private func open(_ panel: AskComposerPanel, on screen: NSScreen) throws -> NSWindow {
         panel.show(on: screen)
         events.pump(0.6)
-        return try #require(NSApp.windows.first { $0.windowNumber == panel.windowNumber })
+        let window = try #require(NSApp.windows.first { $0.windowNumber == panel.windowNumber })
+        #expect(CaptureShield.shared.covers(window)) // left out of screen shares and recordings
+        return window
     }
 
     /// Hidden from inside the event loop: it has the keyboard, and giving that up wakes the

@@ -163,6 +163,7 @@ final class RegionOverlayWindows: RegionOverlaySurface {
         window.ignoresMouseEvents = false
         window.acceptsMouseMovedEvents = true
         window.hidesOnDeactivate = false
+        CaptureShield.shared.cover(window)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]

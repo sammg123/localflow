@@ -71,6 +71,7 @@ class ComposerPanel: ComposerSurface {
         window.backgroundColor = .clear
         window.hasShadow = true
         window.hidesOnDeactivate = false
+        CaptureShield.shared.cover(window)
         window.becomesKeyOnlyIfNeeded = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         return window

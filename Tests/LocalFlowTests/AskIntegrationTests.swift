@@ -219,6 +219,7 @@ struct AskOnScreenTests {
         Self.snapshot(window: chats.contentView?.window?.windowNumber, name: "live-chats-window")
 
         #expect(chats.isVisible)
+        #expect(chats.contentView?.window.map(CaptureShield.shared.covers) == true)
         #expect(chats.frame.width >= 720)
     }
 
@@ -527,6 +528,9 @@ struct AskOnScreenTests {
     /// Saves one window, even partly covered, when LOCALFLOW_SNAPSHOT_DIR is set.
     private static func snapshot(window number: Int?, name: String) {
         guard let dir = ProcessInfo.processInfo.environment["LOCALFLOW_SNAPSHOT_DIR"], let number else { return }
+        let wasOn = CaptureShield.shared.isOn
+        CaptureShield.shared.isOn = false // or the picture comes out empty
+        defer { CaptureShield.shared.isOn = wasOn }
         let capture = Process()
         capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         capture.arguments = ["-x", "-o", "-l", "\(number)", "\(dir)/\(name).png"]
@@ -537,6 +541,9 @@ struct AskOnScreenTests {
     /// Saves what is on screen in a rect (AppKit coordinates) when LOCALFLOW_SNAPSHOT_DIR is set.
     private static func snapshot(_ rect: NSRect, name: String) {
         guard let dir = ProcessInfo.processInfo.environment["LOCALFLOW_SNAPSHOT_DIR"] else { return }
+        let wasOn = CaptureShield.shared.isOn
+        CaptureShield.shared.isOn = false // or LocalFlow's windows are missing from the picture
+        defer { CaptureShield.shared.isOn = wasOn }
         let primaryHeight = NSScreen.screens.first?.frame.height ?? rect.height
         let region = "\(Int(rect.minX)),\(Int(primaryHeight - rect.maxY)),\(Int(rect.width)),\(Int(rect.height))"
         let capture = Process()

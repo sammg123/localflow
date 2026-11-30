@@ -45,6 +45,7 @@ final class AskHistoryWindowController {
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
+        CaptureShield.shared.cover(window)
         window.setContentSize(NSSize(width: 920, height: 600))
         window.center()
         window.setFrameAutosaveName("AskChats")

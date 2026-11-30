@@ -29,7 +29,11 @@ extension AppController {
         // Esc closes the Ask window or the answer, from any app, while one is up.
         askSession.onPhaseChange = { [weak self] _ in self?.updateAskEscape() }
         ask.onChange = { [weak self] in self?.updateAskEscape() }
-        ask.onOpenChats = { [weak self] in self?.showAskChats() }
+        ask.onOpenChats = { [weak self] in
+            // With the box open in the answer window, it closes first and keeps its words.
+            if self?.askSession.phase.isOpen == true { self?.askSession.closeKeepingDraft() }
+            self?.showAskChats()
+        }
         // The resting box under a conversation, and Next chat under a zero-memory answer.
         ask.onAskAgain = { [weak self] in self?.askSession.openForTyping() }
         ask.onNewChat = { [weak self] in

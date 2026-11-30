@@ -6,7 +6,7 @@ import Testing
 
 /// Stands in for the agent's window as the place Ask writes when there's an agent conversation.
 @MainActor
-final class FakeAgentInputHost: AgentInputHost {
+final class FakeAgentInputHost: BoxHost {
     var hasConversation = false
     var isVisible = false
     var onInputSend: (() -> Void)?
@@ -120,6 +120,68 @@ struct AskModeTests {
         let ask = FakeComposer()
         let agent = FakeAgentInputHost()
         return (AskWindows(ask: ask, agent: agent), ask, agent)
+    }
+
+    @Test("with a chat in the answer window, the box opens in it, right where it is")
+    func boxOpensInTheAnswerWindow() {
+        let ask = FakeComposer()
+        let agent = FakeAgentInputHost()
+        let answer = FakeAgentInputHost()
+        let router = AskWindows(ask: ask, agent: agent, answer: answer)
+        answer.hasConversation = true
+        answer.isVisible = true
+
+        router.show(on: nil)
+        #expect(answer.shown.map(\.inPlace) == [true])
+        #expect(ask.shows == 0 && agent.shown.isEmpty)
+
+        router.finish(.asked)
+        #expect(answer.hidden == [.asked])
+        #expect(ask.outcomes.isEmpty)
+    }
+
+    @Test("Return and Esc in the answer window's box reach Ask")
+    func answerWindowKeysReachAsk() {
+        let answer = FakeAgentInputHost()
+        let router = AskWindows(ask: FakeComposer(), agent: FakeAgentInputHost(), answer: answer)
+        var sends = 0, cancels = 0
+        router.onSend = { sends += 1 }
+        router.onCancel = { cancels += 1 }
+
+        answer.onInputSend?()
+        answer.onInputCancel?()
+
+        #expect(sends == 1 && cancels == 1)
+    }
+
+    @Test("an agent conversation takes the box ahead of the answer window")
+    func agentWindowComesFirst() {
+        let agent = FakeAgentInputHost()
+        let answer = FakeAgentInputHost()
+        let router = AskWindows(ask: FakeComposer(), agent: agent, answer: answer)
+        agent.hasConversation = true
+        answer.hasConversation = true
+
+        router.show(on: nil)
+
+        #expect(agent.shown.count == 1)
+        #expect(answer.shown.isEmpty)
+    }
+
+    @Test("once the answer window's chat is gone, the box is back in Ask's own window")
+    func backToTheAskWindow() {
+        let ask = FakeComposer()
+        let answer = FakeAgentInputHost()
+        let router = AskWindows(ask: ask, agent: FakeAgentInputHost(), answer: answer)
+        answer.hasConversation = true
+        router.show(on: nil)
+        router.finish(.cancelled)
+
+        answer.hasConversation = false
+        router.show(on: nil)
+
+        #expect(ask.shows == 1)
+        #expect(answer.shown.count == 1)
     }
 
     @Test("with no agent conversation, Ask writes in its own window")

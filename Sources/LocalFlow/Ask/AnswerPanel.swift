@@ -10,12 +10,15 @@ final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
 /// A click anywhere in the bubble, the scrolling answer included, brings it back in
 /// front of the apps that were clicked over it. Pressing on the answer's words takes the
 /// keyboard so Cmd+C reaches the selection (the text view asks for it; buttons don't, so
-/// a click on one leaves the keyboard with the app being worked in).
+/// a click on one leaves the keyboard with the app being worked in). While Ask's box is
+/// open in it, it takes the keyboard like the Ask window does.
 private final class AnswerWindow: NSPanel {
     /// Whether the latest press landed on the answer's words.
     private var pressedOnText = false
+    /// Ask's box is open in it.
+    var takesKeyboard = false
 
-    override var canBecomeKey: Bool { pressedOnText || isKeyWindow }
+    override var canBecomeKey: Bool { takesKeyboard || pressedOnText || isKeyWindow }
 
     /// Only a fresh press on the words takes the keyboard again, never a later makeKey.
     override func resignKey() {
@@ -50,9 +53,11 @@ private final class AnswerWindow: NSPanel {
 /// worked in. Minimizes to a chip in the corner (the – button, Esc, or by itself once
 /// another window covers it completely) and expands back from the chip. Dragged by its
 /// background it goes anywhere, snapping to dead center, home or the top right, and the
-/// next answer opens where it was left.
+/// next answer opens where it was left. While it shows a conversation, Ask's box opens
+/// inside it (it takes the keyboard and sits over everything until the box closes), and
+/// the grabber at its top makes the conversation taller or shorter.
 @MainActor
-final class AnswerPanel {
+final class AnswerPanel: BoxHost {
     static let width: CGFloat = 460
     /// Taller answers scroll inside the bubble.
     static let maxBodyHeight: CGFloat = 380
@@ -63,9 +68,22 @@ final class AnswerPanel {
     var onClose: (() -> Void)?
     var onMinimizeChange: (() -> Void)?
     var onOpenChats: (() -> Void)?
+    var onAskAgain: (() -> Void)?
+    var onNewChat: (() -> Void)?
+    var onInputSend: (() -> Void)?
+    var onInputCancel: (() -> Void)?
 
-    private let panel: NSPanel
+    private let panel: AnswerWindow
     private let hosting: NSHostingView<AnswerView>
+    private var closeHint: String
+    private var replyHint = ""
+    /// Ask's box, while it's open in the window.
+    private var input: ComposerModel?
+    private var keys: ComposerKeys?
+    /// Where the pointer and the conversation's height were when the grabber was grabbed.
+    private var resize: (pointerY: CGFloat, height: CGFloat)?
+    private let savedHeight: @MainActor () -> Double
+    private let saveHeight: @MainActor (Double) -> Void
     private var chip: AnswerChipPanel!
     private var screen: NSScreen?
     private var shownAt = Date.distantPast
@@ -89,9 +107,22 @@ final class AnswerPanel {
     var frame: NSRect { panel.frame }
     var isKey: Bool { panel.isKeyWindow }
     var chipFrame: NSRect { chip.frame }
+    /// A chat is showing: the box opens in this window.
+    var hasConversation: Bool { isVisible && model.takesFollowUps }
+    var isTakingInput: Bool { input != nil }
+    // For the on-screen tests.
+    var level: NSWindow.Level { panel.level }
 
-    init(closeHint: String, pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }) {
+    /// - Parameters:
+    ///   - savedHeight: how tall the conversation was last dragged (0 = never), and
+    ///   - saveHeight: where a new height is kept; Settings in the app.
+    init(closeHint: String, pointerLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
+         savedHeight: @escaping @MainActor () -> Double = { Settings.shared.askTranscriptHeight },
+         saveHeight: @escaping @MainActor (Double) -> Void = { Settings.shared.askTranscriptHeight = $0 }) {
         self.pointerLocation = pointerLocation
+        self.closeHint = closeHint
+        self.savedHeight = savedHeight
+        self.saveHeight = saveHeight
         panel = AnswerWindow(
             contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 120),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -106,22 +137,9 @@ final class AnswerPanel {
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
 
-        let pasteboardCopy = { [model] in
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(model.answer, forType: .string)
-        }
         hosting = FirstClickHostingView(rootView: AnswerView(model: model, closeHint: closeHint))
         panel.contentView = hosting
-        hosting.rootView = AnswerView(
-            model: model,
-            closeHint: closeHint,
-            onCopy: { pasteboardCopy() },
-            onOpenChats: { [weak self] in self?.onOpenChats?() },
-            onMinimize: { [weak self] in self?.minimize() },
-            onClose: { [weak self] in self?.onClose?() },
-            onDragMoved: { [weak self] in self?.dragMoved($0, grabbed: $1) },
-            onDragEnded: { [weak self] in self?.dragEnded() }
-        )
+        refreshView()
         chip = AnswerChipPanel(
             model: model,
             onExpand: { [weak self] in self?.expand() },
@@ -130,14 +148,50 @@ final class AnswerPanel {
         observe()
     }
 
-    func updateCloseHint(_ hint: String) {
-        hosting.rootView.closeHint = hint
+    private func refreshView() {
+        hosting.rootView = AnswerView(
+            model: model,
+            closeHint: closeHint,
+            input: input ?? ComposerModel(),
+            showsInput: input != nil,
+            replyHint: replyHint,
+            onCopy: { [model] in
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(model.answer, forType: .string)
+            },
+            onOpenChats: { [weak self] in self?.onOpenChats?() },
+            onMinimize: { [weak self] in self?.minimize() },
+            onClose: { [weak self] in self?.onClose?() },
+            onDragMoved: { [weak self] in self?.dragMoved($0, grabbed: $1) },
+            onDragEnded: { [weak self] in self?.dragEnded() },
+            onAskAgain: { [weak self] in self?.onAskAgain?() },
+            onNewChat: { [weak self] in self?.onNewChat?() },
+            onInputSend: { [weak self] in self?.onInputSend?() },
+            onResizeMoved: { [weak self] in self?.resizeMoved() },
+            onResizeEnded: { [weak self] in self?.resizeEnded() },
+            onResizeReset: { [weak self] in self?.resizeReset() },
+            onResizeNudged: { [weak self] in self?.resizeNudged(by: $0) }
+        )
     }
 
-    func show(question: String, on screen: NSScreen?) {
-        model.reset()
-        model.question = question
+    func updateCloseHint(_ hint: String) {
+        closeHint = hint
+        refreshView()
+    }
+
+    func updateReplyHint(_ hint: String) {
+        replyHint = hint
+        refreshView()
+    }
+
+    /// A question goes up: under the chat so far (a conversation), or on its own. One
+    /// that joins a conversation already on screen appears in it where it is.
+    func show(question: String, earlier: [AnswerTurn], style: AnswerStyle, on screen: NSScreen?) {
+        let joins = panel.isVisible && !isMinimized && style == .conversation && model.style == .conversation
+        model.begin(question: question, earlier: earlier, style: style, keepingLayout: joins)
+        guard !joins else { return }
         self.screen = screen
+        model.transcriptHeight = TranscriptHeight.saved(savedHeight(), limit: heightLimit)
         isMinimized = false
         drag = nil
         chip.hide()
@@ -145,6 +199,8 @@ final class AnswerPanel {
     }
 
     func hide() {
+        abandonInput()
+        resize = nil
         drag = nil
         settleCheck?.cancel()
         stopWatchingClicks()
@@ -157,6 +213,8 @@ final class AnswerPanel {
 
     func minimize() {
         guard panel.isVisible, !isMinimized else { return }
+        abandonInput()
+        resize = nil
         drag = nil
         settleCheck?.cancel()
         stopWatchingClicks()
@@ -175,22 +233,122 @@ final class AnswerPanel {
         onMinimizeChange?()
     }
 
-    private func present() {
-        // Fit the content now: a question set after the first layout, or a long one,
-        // didn't always grow the window and squeezed out the working row or a line.
-        hosting.layoutSubtreeIfNeeded()
-        panel.setContentSize(hosting.fittingSize)
-        place()
+    /// - Parameter fades: false when it only stepped out to hand the keyboard back.
+    private func present(fades: Bool = true) {
+        fit()
         shownAt = Date()
-        panel.alphaValue = 0
+        panel.alphaValue = fades ? 0 : 1
         panel.level = .floating
         panel.orderFrontRegardless()
         watchForClickElsewhere()
         installKeyMonitor()
+        guard fades else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18
             panel.animator().alphaValue = 1
         }
+    }
+
+    /// Fit the content now: a question set after the first layout, or a long one, didn't
+    /// always grow the window and squeezed out the working row or a line.
+    private func fit() {
+        hosting.layoutSubtreeIfNeeded()
+        panel.setContentSize(hosting.fittingSize)
+        place()
+    }
+
+    // MARK: - Ask's box, inside a conversation
+
+    /// The box opens under the conversation, right where the window is: it takes the
+    /// keyboard and sits over everything (the screenshot-mode canvas included) until the
+    /// box closes. A tucked-away conversation comes back for it.
+    func showInput(_ input: ComposerModel, on screen: NSScreen?, inPlace: Bool) {
+        self.input = input
+        drag = nil
+        resize = nil
+        settleCheck?.cancel()
+        stopWatchingClicks()
+        if isMinimized {
+            isMinimized = false
+            chip.hide()
+            onMinimizeChange?()
+        }
+        let keys = ComposerKeys(model: input) { [weak self] in self?.panel }
+        keys.takesModeKeys = true
+        keys.onSend = { [weak self] in self?.onInputSend?() }
+        keys.onCancel = { [weak self] in self?.onInputCancel?() }
+        self.keys = keys
+        panel.takesKeyboard = true
+        refreshView()
+        fit()
+        panel.alphaValue = 1
+        panel.level = .screenSaver
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        installKeyMonitor()
+        keys.install()
+    }
+
+    /// The box closes and the conversation stays, floating again. If it had the keyboard
+    /// it steps out and back in, so the app being worked in gets the keyboard again.
+    func hideInput(after outcome: ComposerOutcome) {
+        guard input != nil else { return }
+        endInput()
+        refreshView()
+        guard panel.isVisible else { return }
+        if panel.isKeyWindow { panel.orderOut(nil) }
+        present(fades: false)
+    }
+
+    private func endInput() {
+        keys?.remove()
+        keys = nil
+        input = nil
+        panel.takesKeyboard = false
+    }
+
+    /// The window is going away (✕, minimized, replaced) with the box open in it: the
+    /// box closes with it, and Ask hears it as a cancel.
+    private func abandonInput() {
+        guard input != nil else { return }
+        endInput()
+        refreshView()
+        onInputCancel?()
+    }
+
+    // MARK: - Made taller or shorter by its grabber
+
+    private var heightLimit: CGFloat {
+        TranscriptHeight.limit(visibleHeight: (screen ?? NSScreen.main)?.visibleFrame.height ?? 0)
+    }
+
+    /// The conversation follows the pointer: up is taller. The window keeps its spot (at
+    /// home its bottom edge), so there it grows up under the pointer.
+    func resizeMoved() {
+        let pointerY = pointerLocation().y
+        let start = resize ?? (pointerY, model.shownTranscriptHeight)
+        resize = start
+        model.transcriptHeight = TranscriptHeight.dragged(from: start.height, pointerStart: start.pointerY,
+                                                          pointer: pointerY, limit: heightLimit)
+    }
+
+    /// Let go: it opens at this height from now on.
+    func resizeEnded() {
+        guard resize != nil else { return }
+        resize = nil
+        saveHeight(Double(model.transcriptHeight ?? 0))
+    }
+
+    /// Back to fitting what's said.
+    func resizeReset() {
+        resize = nil
+        model.transcriptHeight = nil
+        saveHeight(0)
+    }
+
+    func resizeNudged(by amount: CGFloat) {
+        model.transcriptHeight = TranscriptHeight.clamped(model.shownTranscriptHeight + amount, limit: heightLimit)
+        saveHeight(Double(model.transcriptHeight ?? 0))
     }
 
     private func observe() {
@@ -291,7 +449,7 @@ final class AnswerPanel {
     /// Completely covered by another window: tuck into the chip so it's one click away
     /// instead of lost behind it.
     private func checkCovered() {
-        guard panel.isVisible, !isMinimized, !panel.occlusionState.contains(.visible) else { return }
+        guard panel.isVisible, !isMinimized, input == nil, !panel.occlusionState.contains(.visible) else { return }
         let settling = Self.settleTime - Date().timeIntervalSince(shownAt)
         guard settling <= 0 else {
             settleCheck?.cancel()

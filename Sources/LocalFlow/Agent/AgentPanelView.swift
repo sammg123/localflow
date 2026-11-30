@@ -20,7 +20,7 @@ struct AgentPanelView: View {
     static let inputWidth: CGFloat = 460
     static let shownSteps = 5
     static let maxReplyHeight: CGFloat = 220
-    static let inputHeight: CGFloat = 64
+    static let inputHeight = DockedBox.textHeight
     /// The same size as the minimized answer.
     static let collapsedSize = NSSize(width: 300, height: 40)
 
@@ -156,27 +156,8 @@ struct AgentPanelView: View {
 
     /// Ask's box, under the conversation.
     private var inputBox: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Circle().fill(ComposerTint.color(agentMode: input.agentMode)).frame(width: 6, height: 6)
-                Text(input.title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(AgentStyle.secondary)
-                InstantBadge(model: input)
-                Spacer()
-                switch input.mode {
-                case .voice: WaveformView(level: input.level)
-                case .finishing: ProgressView().controlSize(.small)
-                case .typing: EmptyView()
-                }
-            }
-            .frame(height: 20)
-            ComposerTextArea(model: input)
-                .frame(maxWidth: .infinity, minHeight: Self.inputHeight, maxHeight: Self.inputHeight,
-                       alignment: .topLeading)
-            ComposerFooter(model: input, onSend: onInputSend)
-        }
-        .padding(.top, 2)
+        DockedBox(model: input, onSend: onInputSend)
+            .padding(.top, 2)
     }
 
     /// The green (amber, red) dot, or Instant's bolt.

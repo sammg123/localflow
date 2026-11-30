@@ -25,6 +25,10 @@ final class ComposerModel: ObservableObject {
     /// Instant Edits (⌘I in agent mode): a small UI change, made straight away. Stays on
     /// between sends until turned off.
     @Published var instant = false
+    /// Screenshot mode (4): Ask sees only the part of the screen that's dragged out.
+    @Published var screenshotMode = false
+    /// Zero memory (5): every question stands alone.
+    @Published var zeroMemory = false
 
     var question: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -38,8 +42,16 @@ final class ComposerModel: ObservableObject {
         switch mode {
         case .voice: return "Listening"
         case .finishing: return "Writing it down…"
-        case .typing: return agentMode ? "Tell the agent what to do" : "Ask about your screen"
+        case .typing where agentMode: return "Tell the agent what to do"
+        case .typing: return screenshotMode ? "Ask about part of your screen" : "Ask about your screen"
         }
+    }
+
+    /// What the empty box says.
+    var placeholder: String {
+        if agentMode { return "Tell the agent what to do…" }
+        return screenshotMode ? "Ask about what you drag a box around, or just ask…"
+                              : "Ask about your screen, or press ⌘ for the agent…"
     }
 
     var hint: String {
@@ -48,7 +60,24 @@ final class ComposerModel: ObservableObject {
         case .voice: return "\(keyName) to stop  ·  Return to send  ·  \(other)"
         case .finishing: return "Return to send  ·  \(other)"
         case .typing where agentMode: return "Return to send  ·  ⌘ for Ask  ·  ⌘I Instant"
-        case .typing: return "\(keyName) to talk  ·  Return to send  ·  ⌘ for agent"
+        case .typing: return switchHint ?? "\(keyName) to talk  ·  Return to send  ·  ⌘ for agent"
+        }
+    }
+
+    /// While a switch is on, the footer says what it changes.
+    private var switchHint: String? {
+        switch (screenshotMode, zeroMemory) {
+        case (true, true): return "Drag to choose what Ask sees  ·  nothing remembered"
+        case (true, false): return "Drag on the screen to choose what Ask sees"
+        case (false, true): return "Every question starts fresh  ·  5 to turn off"
+        case (false, false): return nil
+        }
+    }
+
+    func flip(_ which: AskSwitch) {
+        switch which {
+        case .screenshot: screenshotMode.toggle()
+        case .zeroMemory: zeroMemory.toggle()
         }
     }
 
@@ -64,7 +93,8 @@ final class ComposerModel: ObservableObject {
         return true
     }
 
-    /// A fresh box: in Ask mode unless it's opened for the agent. Instant stays as it was.
+    /// A fresh box: in Ask mode unless it's opened for the agent. Instant and the two
+    /// switches stay as they were.
     func reset(mode: ComposerMode, agentMode: Bool = false) {
         text = ""
         level = 0

@@ -171,7 +171,7 @@ private final class AgentWindow: NSPanel {
 /// click that would land on it. Ask's box opens in it while there's a conversation, right
 /// where it is, or at home when it was tucked away. It collapses to a small bar anywhere.
 @MainActor
-final class AgentPanel: AgentInputHost {
+final class AgentPanel: BoxHost {
     let model = AgentModel()
     var onAnswer: ((AgentApproval, AgentAnswer) -> Void)?
     var onStop: (() -> Void)?

@@ -1,10 +1,11 @@
 import AppKit
 
-/// The agent's window as a place to write: while there's an agent conversation, Ask's box
-/// opens in it instead of in a window of its own. The agent panel in the app; a fake in tests.
+/// A window with a conversation in it that Ask's box can open inside, instead of in a
+/// window of its own: the agent's window, and the answer window while it shows a chat.
+/// Fakes in tests.
 @MainActor
-protocol AgentInputHost: AnyObject {
-    /// An agent conversation is open: its window is up, or tucked away after a question.
+protocol BoxHost: AnyObject {
+    /// There's a conversation to write under: its window is up, or tucked away.
     var hasConversation: Bool { get }
     /// Its window is up, wherever it sits: the box opens right there.
     var isVisible: Bool { get }
@@ -16,10 +17,11 @@ protocol AgentInputHost: AnyObject {
     func hideInput(after outcome: ComposerOutcome)
 }
 
-/// The one window Ask writes in, so Ask and the agent are never two windows at once: the
-/// Ask window, or the agent's own window while there's an agent conversation. With the
-/// agent's window up, the box opens right where it is, for Ask or the agent; tucked away,
-/// the window comes back at home, centered at the bottom, where the Ask window sits.
+/// The one window Ask writes in, so the box is never a second window beside a
+/// conversation: the agent's own window while there's an agent conversation, else the
+/// answer window while it shows a chat, else the Ask window. With a host's window up,
+/// the box opens right where it is; with the agent's tucked away, that window comes back
+/// at home, centered at the bottom, where the Ask window sits.
 @MainActor
 final class AskWindows: ComposerSurface {
     var onSend: (() -> Void)? {
@@ -30,27 +32,31 @@ final class AskWindows: ComposerSurface {
     }
 
     private let ask: ComposerSurface
-    private let agent: AgentInputHost
-    /// The box is in the agent's window.
-    private var inAgentWindow = false
+    /// In the order they're tried: the agent's window first.
+    private let hosts: [BoxHost]
+    /// The window the box is in, when it isn't Ask's own.
+    private var host: BoxHost?
 
     var model: ComposerModel { ask.model }
 
-    init(ask: ComposerSurface, agent: AgentInputHost) {
+    /// - Parameter answer: the answer window, where a chat carries on.
+    init(ask: ComposerSurface, agent: BoxHost, answer: BoxHost? = nil) {
         self.ask = ask
-        self.agent = agent
-        agent.onInputSend = { [weak self] in self?.onSend?() }
-        agent.onInputCancel = { [weak self] in self?.onCancel?() }
+        hosts = [agent] + [answer].compactMap { $0 }
+        for host in hosts {
+            host.onInputSend = { [weak self] in self?.onSend?() }
+            host.onInputCancel = { [weak self] in self?.onCancel?() }
+        }
     }
 
     func show(on screen: NSScreen?) {
-        guard agent.hasConversation else {
-            inAgentWindow = false
+        guard let host = hosts.first(where: { $0.hasConversation }) else {
+            self.host = nil
             return ask.show(on: screen)
         }
         ask.hide()
-        inAgentWindow = true
-        agent.showInput(model, on: screen, inPlace: agent.isVisible)
+        self.host = host
+        host.showInput(model, on: screen, inPlace: host.isVisible)
     }
 
     func hide() {
@@ -58,20 +64,20 @@ final class AskWindows: ComposerSurface {
     }
 
     func finish(_ outcome: ComposerOutcome) {
-        if inAgentWindow {
-            agent.hideInput(after: outcome)
+        if let host {
+            host.hideInput(after: outcome)
         } else {
             ask.finish(outcome)
         }
-        inAgentWindow = false
+        host = nil
     }
 
     func updateLevel(_ level: Float) {
-        guard inAgentWindow else { return ask.updateLevel(level) }
+        guard host != nil else { return ask.updateLevel(level) }
         model.level = model.level * 0.6 + level * 0.4
     }
 
     func takeKeyboard() {
-        if !inAgentWindow { ask.takeKeyboard() }
+        if host == nil { ask.takeKeyboard() }
     }
 }

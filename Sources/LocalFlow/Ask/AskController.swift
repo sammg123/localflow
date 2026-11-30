@@ -13,12 +13,28 @@ protocol AnswerSurface: AnyObject {
     var onMinimizeChange: (() -> Void)? { get set }
     /// The Chats button.
     var onOpenChats: (() -> Void)? { get set }
-    /// A fresh bubble for this question, sized to it from the start.
-    func show(question: String, on screen: NSScreen?)
+    /// The resting box in a conversation, or Next chat under a single answer.
+    var onAskAgain: (() -> Void)? { get set }
+    /// The New chat button in a conversation.
+    var onNewChat: (() -> Void)? { get set }
+    /// The question goes up: under the chat so far (a conversation, which it joins in
+    /// place when one is already showing), or on its own.
+    func show(question: String, earlier: [AnswerTurn], style: AnswerStyle, on screen: NSScreen?)
     func hide()
     func minimize()
     func expand()
     func updateCloseHint(_ hint: String)
+    /// What the resting box says opens it ("Right ⌥ to reply").
+    func updateReplyHint(_ hint: String)
+}
+
+extension AnswerSurface {
+    func updateReplyHint(_ hint: String) {}
+
+    /// A conversation's first question.
+    func show(question: String, on screen: NSScreen?) {
+        show(question: question, earlier: [], style: .conversation, on: screen)
+    }
 }
 
 /// The "I'm looking at your screen" signal. The outline in the app: blue for Ask, green
@@ -34,12 +50,30 @@ extension AnswerPanel: AnswerSurface {}
 extension ScreenGlow: ListeningIndicator {}
 
 /// Ask's answering half: takes a finished question, screenshots the display, streams
-/// the local vision model's answer into a bubble where the pill appears, and logs it in
-/// the chat history, whose current chat gives follow-ups their context. The Ask window
-/// (AskSession) writes the question.
+/// the model's answer into the answer window where the pill appears, and logs it in the
+/// chat history, whose current chat gives follow-ups their context and stays on screen
+/// as a conversation. The Ask box (AskSession) writes the question, and its two switches
+/// change what goes with it: screenshot mode sends only the part of the screen dragged
+/// out (or no picture), and zero memory sends and keeps nothing else at all.
 @MainActor
 final class AskController {
     typealias ScreenCapture = @MainActor (NSScreen?) async throws -> Data
+    typealias RegionCapture = @MainActor (ScreenRegion) async throws -> Data
+
+    /// What a question is answered from.
+    private enum Look {
+        case screen
+        case region(ScreenRegion)
+        case nothing
+
+        var sight: AskSight {
+            switch self {
+            case .screen: return .screen
+            case .region: return .selection
+            case .nothing: return .nothing
+            }
+        }
+    }
 
     /// Set in tests; otherwise the engine picked in Settings answers.
     private let fixedClient: AskModelClient?
@@ -53,7 +87,10 @@ final class AskController {
     }
     private let answerPanel: AnswerSurface
     private let glow: ListeningIndicator
+    /// The screenshot-mode canvas, where the part Ask may see is dragged out.
+    private let picker: RegionPicking
     private let captureScreen: ScreenCapture
+    private let captureRegion: RegionCapture
     /// How many of the current chat's turns a follow-up carries (read per ask).
     private let memoryLimit: @MainActor () -> Int
     /// LocalFlow's memory files, read fresh for every question; none in most tests.
@@ -69,10 +106,23 @@ final class AskController {
     var onChange: (() -> Void)?
     /// The answer's Chats button.
     var onOpenChats: (() -> Void)?
+    /// The resting box in a conversation, or Next chat: open the box again.
+    var onAskAgain: (() -> Void)?
+    /// The conversation's New chat button.
+    var onNewChat: (() -> Void)?
+
+    /// The answer window as a place for the box, while it shows a conversation.
+    var boxHost: BoxHost? { answerPanel as? BoxHost }
 
     private var screen: NSScreen?
     /// The Ask window is open: the user is asking about this screen.
     private var isComposing = false
+    /// The box's switches and mode, as they are now.
+    private var screenshotMode = false
+    private var zeroMemory = false
+    private var agentMode = false
+    /// What the answer being worked on was sent with.
+    private var runSight = AskSight.screen
     private var run: Task<Void, Never>?
     /// Bumped by every dismiss/submit so a cancelled run can never touch a newer bubble.
     private var generation = 0
@@ -80,7 +130,9 @@ final class AskController {
     init(client: AskModelClient? = nil,
          surface: AnswerSurface? = nil,
          indicator: ListeningIndicator? = nil,
+         picker: RegionPicking? = nil,
          capture: @escaping ScreenCapture = AskController.captureDisplay,
+         captureRegion: @escaping RegionCapture = { try await ScreenCapturer.capturePNG(region: $0) },
          memoryLimit: @escaping @MainActor () -> Int = { Settings.shared.askMemoryTurns },
          memory: FlowMemory? = nil,
          chats: AskChatStore? = nil,
@@ -91,10 +143,14 @@ final class AskController {
         self.chats = chats ?? AskChatStore(fileURL: nil)
         answerPanel = surface ?? AnswerPanel(closeHint: closeHint)
         glow = indicator ?? ScreenGlow()
+        self.picker = picker ?? RegionPicker()
         captureScreen = capture
+        self.captureRegion = captureRegion
         answerPanel.updateCloseHint(closeHint)
         answerPanel.onClose = { [weak self] in self?.dismiss() }
         answerPanel.onOpenChats = { [weak self] in self?.onOpenChats?() }
+        answerPanel.onAskAgain = { [weak self] in self?.onAskAgain?() }
+        answerPanel.onNewChat = { [weak self] in self?.onNewChat?() }
         answerPanel.onMinimizeChange = { [weak self] in
             self?.updateOutline()
             self?.onChange?()
@@ -135,14 +191,35 @@ final class AskController {
         memoryEpoch += 1
     }
 
+    /// New chat from the conversation or the menu: the old one leaves the screen (it
+    /// stays in the history) and the next question starts fresh.
+    func startNewChat() {
+        if showsConversation { dismiss() }
+        forgetConversation()
+    }
+
     func updateCloseHint(_ hint: String) {
         answerPanel.updateCloseHint(hint)
     }
 
-    /// The Ask window is opening: close the last answer, start loading the model while
-    /// the user talks or types, and outline the screen (left out of the screenshot).
+    func updateReplyHint(_ hint: String) {
+        answerPanel.updateReplyHint(hint)
+    }
+
+    /// A chat is on screen (as the window or its chip) for the next question to join.
+    private var showsConversation: Bool { answerPanel.isVisible && answerPanel.model.takesFollowUps }
+
+    /// The Ask box is opening. A conversation stays up for the question to join (tucked
+    /// away, it comes back); any other answer closes, as it does for every question with
+    /// zero memory on. The model starts loading while the user talks or types, and the
+    /// screen is outlined (left out of the screenshot), or in screenshot mode becomes the
+    /// canvas.
     func prepare(on screen: NSScreen?) {
-        dismiss()
+        if showsConversation, !zeroMemory {
+            if answerPanel.isMinimized { answerPanel.expand() }
+        } else {
+            dismiss()
+        }
         self.screen = screen
         let client = self.client
         let model = settings.effectiveAskModel
@@ -159,25 +236,57 @@ final class AskController {
 
     /// The box switched between Ask and agent mode: the outline goes blue or green with it.
     func setAgentMode(_ agentMode: Bool) {
+        self.agentMode = agentMode
         glow.tint = agentMode ? .agent : .ask
+        updateOutline()
+    }
+
+    /// Screenshot mode (4): Ask sees only the part of the screen dragged out, so the
+    /// outline goes and the screen becomes the canvas while a question is written.
+    func setScreenshotMode(_ on: Bool) {
+        screenshotMode = on
+        updateOutline()
+    }
+
+    /// Zero memory (5): from the next question on, each one stands alone.
+    func setZeroMemory(_ on: Bool) {
+        zeroMemory = on
     }
 
     /// The blue outline means "Ask is looking at this screen": while the question is
     /// being written, then until the first word. Never over an answer, never minimized.
+    /// In screenshot mode Ask doesn't look at the screen, so there's no outline: while the
+    /// question is written the screen is the canvas instead, and at every other moment
+    /// (sent, cancelled, closed, in agent mode) clicks go to the apps again.
     private func updateOutline() {
+        let picks = screenshotMode && !agentMode
+        if isComposing, picks {
+            picker.arm()
+        } else {
+            picker.disarm()
+        }
         let phase = answerPanel.model.phase
-        let looking = run != nil && isExpanded && (phase == .looking || phase == .thinking)
-        if isComposing || looking {
+        let looking = run != nil && isExpanded && (phase == .looking || phase == .thinking) && runSight == .screen
+        if (isComposing && !picks) || looking {
             glow.show(on: screen)
         } else {
             glow.hide()
         }
     }
 
-    /// Answer a question about the screen as it is right now.
+    /// What the next question is answered from. Read before the canvas is put away.
+    private func look() -> Look {
+        guard screenshotMode else { return .screen }
+        return picker.selection.map(Look.region) ?? .nothing
+    }
+
+    /// Answer a question about the screen as it is right now: all of it, the dragged
+    /// part, or (screenshot mode with nothing dragged) none of it. It joins the chat on
+    /// screen, unless zero memory is on: then it goes alone and shows alone.
     func submit(_ question: String) {
         let question = String(question.trimmingCharacters(in: .whitespacesAndNewlines)
             .prefix(AskLimits.maxQuestionLength))
+        let look = look()
         isComposing = false
         guard !question.isEmpty else {
             updateOutline()
@@ -185,9 +294,13 @@ final class AskController {
         }
         generation += 1
         let current = generation
-        answerPanel.show(question: question, on: screen)
+        run?.cancel()
+        let isFresh = zeroMemory
+        runSight = look.sight
+        answerPanel.show(question: question, earlier: isFresh ? [] : AnswerTurn.earlier(in: chats.currentChat),
+                         style: isFresh ? .single : .conversation, on: screen)
         run = Task { [weak self] in
-            await self?.respond(question: question, generation: current)
+            await self?.respond(question: question, generation: current, look: look, isFresh: isFresh)
             if self?.generation == current {
                 self?.run = nil
                 self?.updateOutline()
@@ -208,7 +321,9 @@ final class AskController {
         if wasActive { onChange?() }
     }
 
-    private func respond(question: String, generation: Int) async {
+    /// - Parameter isFresh: zero memory. Nothing earlier goes along (no chat, no memory
+    ///   files) and nothing is kept (no chat log, no notes).
+    private func respond(question: String, generation: Int, look: Look, isFresh: Bool) async {
         let model = answerPanel.model
         let isCurrent = { [weak self] in self?.generation == generation && !Task.isCancelled }
         let started = ContinuousClock.now
@@ -222,9 +337,13 @@ final class AskController {
             SoundPlayer.playError()
         }
 
-        let png: Data
+        let png: Data?
         do {
-            png = try await captureScreen(screen)
+            switch look {
+            case .screen: png = try await captureScreen(screen)
+            case .region(let region): png = try await captureRegion(region)
+            case .nothing: png = nil
+            }
         } catch {
             FlowLog.shared.write("ask screen capture failed: \(error.localizedDescription)")
             fail((error as? AskError)?.message ?? AskError.screenCaptureFailed(error.localizedDescription).message)
@@ -233,10 +352,11 @@ final class AskController {
         guard isCurrent() else { return }
         model.phase = .thinking
 
-        let history = AskMemory.fitting(chats.memory(limit: memoryLimit()), budget: AskLimits.historyBudget)
+        let history = isFresh ? []
+            : AskMemory.fitting(chats.memory(limit: memoryLimit()), budget: AskLimits.historyBudget)
         let body = OllamaChatBody.ask(model: settings.effectiveAskModel, question: question,
-                                      imageBase64: png.base64EncodedString(), history: history,
-                                      memory: flowMemory?.promptSection(for: .ask) ?? "")
+                                      imageBase64: png?.base64EncodedString(), sight: look.sight, history: history,
+                                      memory: isFresh ? "" : flowMemory?.promptSection(for: .ask) ?? "")
         var firstToken: Duration?
         // Everything the engine sent, remember tags included; the bubble shows it without them.
         var raw = ""
@@ -258,9 +378,12 @@ final class AskController {
                 return
             }
             model.phase = .done
-            chats.record(question: question, answer: reply.visible, in: askedIn, joinsConversation: epoch == memoryEpoch)
-            flowMemory?.remember(RememberTags.allowed(reply.notes, question: question))
-            FlowLog.shared.write("ask answered: question \(question.count) chars, image \(png.count / 1024) KB, "
+            if !isFresh {
+                chats.record(question: question, answer: reply.visible, in: askedIn,
+                             joinsConversation: epoch == memoryEpoch)
+                flowMemory?.remember(RememberTags.allowed(reply.notes, question: question))
+            }
+            FlowLog.shared.write("ask answered: question \(question.count) chars, image \((png?.count ?? 0) / 1024) KB, "
                 + "first token \(firstToken.map { "\($0)" } ?? "-"), \(model.answer.count) chars in \(started.duration(to: .now))")
         } catch {
             FlowLog.shared.write("ask failed: \((error as? AskError)?.logName ?? String(describing: type(of: error)))")

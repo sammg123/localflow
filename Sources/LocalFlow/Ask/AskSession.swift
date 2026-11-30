@@ -60,6 +60,8 @@ final class AskSession {
     private var liveTranscriber: LiveTranscriber?
     /// Keeps the screen outline the box's color as ⌘ switches modes.
     private var modeWatch: AnyCancellable?
+    /// Sets the box's two switches as they were left, and tells the answers as they flip.
+    private var switchKeeper: AskSwitchKeeper?
 
     /// Shorter clips than this are thrown away rather than transcribed into a guess.
     private static let minSpeechSamples = Int(0.3 * AudioRecorder.targetSampleRate)
@@ -68,6 +70,7 @@ final class AskSession {
     ///   - canOpen: checked before the window first appears (Screen Recording); explains a no.
     ///   - holdDelay: when a press becomes a hold; nil = never automatically (tests).
     ///   - liveInterval: how often words appear while talking; nil = off (tests).
+    ///   - switches: where screenshot mode and zero memory are kept between boxes; nil = Settings.
     init(mic: AskMicrophone,
          composer: ComposerSurface,
          answers: AskController,
@@ -76,7 +79,8 @@ final class AskSession {
          chime: @escaping @MainActor () -> Void = { SoundPlayer.playStart() },
          swallowPress: @escaping @MainActor () -> Void,
          holdDelay: Duration? = .seconds(HotkeyMonitor.tapThreshold),
-         liveInterval: Duration? = .milliseconds(600)) {
+         liveInterval: Duration? = .milliseconds(600),
+         switches: AskSwitchStore? = nil) {
         self.mic = mic
         self.composer = composer
         self.answers = answers
@@ -90,6 +94,10 @@ final class AskSession {
         composer.onCancel = { [weak self] in self?.cancel() }
         modeWatch = composer.model.$agentMode.removeDuplicates().sink { [weak answers] agentMode in
             answers?.setAgentMode(agentMode)
+        }
+        switchKeeper = AskSwitchKeeper(model: composer.model, store: switches ?? .settings) { [weak answers] switches in
+            answers?.setScreenshotMode(switches.screenshot)
+            answers?.setZeroMemory(switches.zeroMemory)
         }
     }
 

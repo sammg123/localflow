@@ -54,13 +54,16 @@ final class FakeSurface: AnswerSurface {
     var onClose: (() -> Void)?
     var onMinimizeChange: (() -> Void)?
     var onOpenChats: (() -> Void)?
+    var onAskAgain: (() -> Void)?
+    var onNewChat: (() -> Void)?
     private(set) var isVisible = false
     private(set) var isMinimized = false
     private(set) var closeHint = ""
+    private(set) var shows = 0
 
-    func show(question: String, on screen: NSScreen?) {
-        model.reset()
-        model.question = question
+    func show(question: String, earlier: [AnswerTurn], style: AnswerStyle, on screen: NSScreen?) {
+        shows += 1
+        model.begin(question: question, earlier: earlier, style: style)
         isVisible = true
         isMinimized = false
     }

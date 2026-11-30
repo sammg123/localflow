@@ -81,12 +81,16 @@ struct AskSessionTests {
     let client = FakeModelClient()
     let surface = FakeSurface()
     let indicator = FakeIndicator()
+    let picker = FakePicker()
 
+    /// - Parameter switches: how screenshot mode and zero memory were left by the last box.
     private func makeSession(saying text: String = "what's my confidence interval",
-                             canOpen: Bool = true) -> (AskSession, CountingTranscriber) {
+                             canOpen: Bool = true,
+                             switches: AskSwitches = AskSwitches()) -> (AskSession, CountingTranscriber) {
         let transcriber = CountingTranscriber(text: text)
-        let answers = AskController(client: client, surface: surface, indicator: indicator,
+        let answers = AskController(client: client, surface: surface, indicator: indicator, picker: picker,
                                     capture: { _ in Data([7]) }, memoryLimit: { 5 }, closeHint: "")
+        var kept = switches
         let session = AskSession(
             mic: mic, composer: composer, answers: answers,
             transcribe: { samples in try await transcriber.transcribe(samples: samples) },
@@ -94,7 +98,8 @@ struct AskSessionTests {
             chime: {},
             swallowPress: {},
             holdDelay: nil,
-            liveInterval: nil
+            liveInterval: nil,
+            switches: AskSwitchStore(load: { kept }, save: { kept = $0 })
         )
         return (session, transcriber)
     }
@@ -351,8 +356,8 @@ struct AskSessionTests {
         #expect(client.preloads.count == 1)
     }
 
-    @Test("a tap while an answer is up closes it and opens a new question")
-    func tapReplacesAnswer() async {
+    @Test("a tap while a conversation is up keeps it there for the next question to join")
+    func tapKeepsTheConversation() async {
         let (session, _) = makeSession()
         tap(session, at: 0)
         composer.model.text = "first"
@@ -360,9 +365,108 @@ struct AskSessionTests {
         await until { surface.model.phase == .done }
 
         tap(session, at: 10)
+        #expect(surface.isVisible)
+        #expect(composer.isVisible)
+
+        composer.model.text = "and then?"
+        session.send()
+        await until { surface.model.phase == .done && surface.shows == 2 }
+        #expect(surface.model.earlier.map(\.question) == ["first"])
+        #expect(surface.model.question == "and then?")
+    }
+
+    @Test("with zero memory on, a tap while an answer is up closes it and opens a new question")
+    func tapReplacesAZeroMemoryAnswer() async {
+        let (session, _) = makeSession(switches: AskSwitches(screenshot: false, zeroMemory: true))
+        tap(session, at: 0)
+        composer.model.text = "first"
+        session.send()
+        await until { surface.model.phase == .done }
+        #expect(surface.model.style == .single)
+
+        tap(session, at: 10)
 
         #expect(!surface.isVisible)
         #expect(composer.isVisible)
+    }
+
+    // MARK: The switches
+
+    @Test("the box opens with its switches as they were left, and screenshot mode makes the screen a canvas")
+    func switchesAreRemembered() {
+        let (session, _) = makeSession(switches: AskSwitches(screenshot: true, zeroMemory: true))
+        #expect(composer.model.screenshotMode && composer.model.zeroMemory)
+
+        tap(session, at: 0)
+
+        #expect(picker.isArmed)
+        #expect(!indicator.isShowing)
+    }
+
+    @Test("4 in the open box swaps the outline for the canvas; Esc gives the screen back")
+    func flippingScreenshotModeInTheBox() {
+        let (session, _) = makeSession()
+        tap(session, at: 0)
+        #expect(indicator.isShowing && !picker.isArmed)
+
+        composer.model.flip(.screenshot)
+        #expect(!indicator.isShowing && picker.isArmed)
+
+        session.cancel()
+        #expect(!picker.isArmed && !indicator.isShowing)
+    }
+
+    @Test("5 in the open box makes the question go alone")
+    func flippingZeroMemoryInTheBox() async {
+        let (session, _) = makeSession()
+        tap(session, at: 0)
+        composer.model.text = "first"
+        session.send()
+        await until { surface.model.phase == .done }
+
+        tap(session, at: 10)
+        composer.model.flip(.zeroMemory)
+        composer.model.text = "what did I just ask?"
+        session.send()
+        await until { client.bodies.count == 2 && surface.model.phase == .done }
+
+        #expect(client.bodies[1].messages.map(\.role) == ["system", "user"])
+        #expect(surface.model.style == .single)
+    }
+
+    @Test("⌘ to the agent with screenshot mode on: the canvas goes, the green outline shows, the task is handed over")
+    func agentModeWithScreenshotMode() async {
+        let (session, _) = makeSession(switches: AskSwitches(screenshot: true, zeroMemory: false))
+        var tasks: [String] = []
+        session.onTask = { task, _, _ in tasks.append(task) }
+        tap(session, at: 0)
+        #expect(picker.isArmed)
+
+        composer.model.toggleAgentMode()
+        #expect(!picker.isArmed)
+        #expect(indicator.isShowing && indicator.tint == .agent)
+
+        composer.model.text = "tidy the desktop"
+        session.send()
+        #expect(tasks == ["tidy the desktop"])
+        #expect(!picker.isArmed && !indicator.isShowing)
+        #expect(composer.model.screenshotMode) // still on for the next question
+    }
+
+    @Test("a refused mic, a closed draft and a shortcut never leave the screen a canvas")
+    func canvasNeverSticks() {
+        let (session, _) = makeSession(switches: AskSwitches(screenshot: true, zeroMemory: false))
+        tap(session, at: 0)
+        session.closeKeepingDraft()
+        #expect(!picker.isArmed)
+
+        session.keyDown(at: 20)
+        session.otherKey() // Option+arrow: the window never opens
+        #expect(!picker.isArmed)
+
+        let (refused, _) = makeSession(canOpen: false, switches: AskSwitches(screenshot: true, zeroMemory: false))
+        tap(refused, at: 0)
+        #expect(!picker.isArmed)
     }
 
     @Test("Return in agent mode hands the typed words to the agent, not to Ask, and closes the window")

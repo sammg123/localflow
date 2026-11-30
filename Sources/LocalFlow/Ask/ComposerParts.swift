@@ -28,10 +28,6 @@ struct ComposerTextArea: View {
     /// Room above the first line where overflowing words fade out while talking.
     private static let fadeHeight: CGFloat = 16
 
-    private var placeholder: String {
-        model.agentMode ? "Tell the agent what to do…" : "Ask about your screen, or press ⌘ for the agent…"
-    }
-
     var body: some View {
         Group {
             if model.mode == .typing {
@@ -47,7 +43,7 @@ struct ComposerTextArea: View {
     private var typingBox: some View {
         ZStack(alignment: .topLeading) {
             if model.text.isEmpty {
-                Text(placeholder)
+                Text(model.placeholder)
                     .font(.system(size: 17))
                     .foregroundStyle(AnswerView.secondary)
                     .allowsHitTesting(false)
@@ -168,6 +164,76 @@ struct InstantBadge: View {
             .accessibilityLabel("Instant Edits on")
             .accessibilityHint("Turns Instant Edits off")
             .help("Instant Edits: small UI changes, made straight away (⌘I to turn off)")
+        }
+    }
+}
+
+/// The two switches, each a small chip with its number key: lit while on. They change
+/// Ask's answers only, so in agent mode they sit dimmed.
+struct SwitchChips: View {
+    @ObservedObject var model: ComposerModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            chip(.screenshot, isOn: model.screenshotMode)
+            chip(.zeroMemory, isOn: model.zeroMemory)
+        }
+        .opacity(model.agentMode ? 0.45 : 1)
+    }
+
+    private func chip(_ which: AskSwitch, isOn: Bool) -> some View {
+        Button { model.flip(which) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: which.symbol)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(which.digit)
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(isOn ? AnswerView.askBlue : AnswerView.secondary)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(Capsule().fill(isOn ? AnswerView.askBlue.opacity(0.16) : Color.white.opacity(0.08)))
+            .overlay(Capsule().strokeBorder(isOn ? AnswerView.askBlue.opacity(0.5) : Color.clear))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(which.label)
+        .accessibilityValue(isOn ? "on" : "off")
+        .accessibilityHint(model.agentMode ? "Changes Ask's answers, not the agent" : which.help)
+        .help(model.agentMode ? which.help + ". Ask only: the agent isn't changed" : which.help)
+    }
+}
+
+/// Ask's box as it sits inside another window (the agent's, or a conversation's answer
+/// window): what it's for and its switches, the words, and the footer.
+struct DockedBox: View {
+    static let textHeight: CGFloat = 64
+
+    @ObservedObject var model: ComposerModel
+    var onSend: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Circle().fill(ComposerTint.color(agentMode: model.agentMode)).frame(width: 6, height: 6)
+                Text(model.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AnswerView.secondary)
+                InstantBadge(model: model)
+                SwitchChips(model: model)
+                Spacer()
+                switch model.mode {
+                case .voice: WaveformView(level: model.level)
+                case .finishing: ProgressView().controlSize(.small)
+                case .typing: EmptyView()
+                }
+            }
+            .frame(height: 20)
+            ComposerTextArea(model: model)
+                .frame(maxWidth: .infinity, minHeight: Self.textHeight, maxHeight: Self.textHeight,
+                       alignment: .topLeading)
+            ComposerFooter(model: model, onSend: onSend)
         }
     }
 }

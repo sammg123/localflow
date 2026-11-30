@@ -227,7 +227,7 @@ final class AppController {
     var askHasCurrentChat: Bool { ask?.chats.currentChat != nil }
 
     func forgetAskConversation() {
-        ask.forgetConversation()
+        ask.startNewChat()
     }
 
     func showAskChats() {

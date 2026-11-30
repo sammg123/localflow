@@ -199,6 +199,22 @@ final class Settings: ObservableObject {
         didSet { defaults.set(agentAlwaysAllow, forKey: "agentAlwaysAllow") }
     }
 
+    /// Ask's screenshot mode (4 in the Ask box): it sees only the dragged part of the screen.
+    @Published var askScreenshotMode: Bool {
+        didSet { defaults.set(askScreenshotMode, forKey: "askScreenshotMode") }
+    }
+
+    /// Ask's zero memory (5 in the Ask box): every question stands alone and nothing is kept.
+    @Published var askZeroMemory: Bool {
+        didSet { defaults.set(askZeroMemory, forKey: "askZeroMemory") }
+    }
+
+    /// How tall the conversation in the answer window was dragged, in points; 0 = it fits
+    /// what's said, up to its usual limit.
+    @Published var askTranscriptHeight: Double {
+        didSet { defaults.set(askTranscriptHeight, forKey: "askTranscriptHeight") }
+    }
+
     static let defaultAskModel = AskEngine.local.defaultModel
     static let defaultAgentModel = "claude-opus-5-5"
 
@@ -240,6 +256,9 @@ final class Settings: ObservableObject {
         askCloudModel = defaults.string(forKey: "askCloudModel") ?? AskEngine.chatGPT.defaultModel
         askClaudeModel = defaults.string(forKey: "askClaudeModel") ?? AskEngine.claude.defaultModel
         askMemoryTurns = defaults.object(forKey: "askMemoryTurns") as? Int ?? 5
+        askScreenshotMode = defaults.object(forKey: "askScreenshotMode") as? Bool ?? false
+        askZeroMemory = defaults.object(forKey: "askZeroMemory") as? Bool ?? false
+        askTranscriptHeight = defaults.object(forKey: "askTranscriptHeight") as? Double ?? 0
         agentModel = defaults.string(forKey: "agentModel") ?? Self.defaultAgentModel
         agentAlwaysAllow = defaults.object(forKey: "agentAlwaysAllow") as? Bool ?? false
     }

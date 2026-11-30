@@ -53,7 +53,8 @@ struct CommandTap {
 /// The keys a window with a box takes while it has the keyboard: Return sends (⌘Return
 /// too; Shift+Return is a new line), Esc cancels, the edit shortcuts work (LocalFlow has
 /// no Edit menu to route them, and the app is usually not active), and in a box with
-/// modes a tap of ⌘ switches Ask and agent mode and ⌘I turns Instant Edits on or off.
+/// modes a tap of ⌘ switches Ask and agent mode, ⌘I turns Instant Edits on or off, and 4
+/// and 5 flip screenshot mode and zero memory (see `AskSwitch.pressed`).
 @MainActor
 final class ComposerKeys {
     var onSend: (() -> Void)?
@@ -103,11 +104,17 @@ final class ComposerKeys {
         }
         tap.interrupted()
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // An input method (Japanese, Chinese) mid-character keeps its keys: Return confirms
+        // the characters instead of sending, and a digit picks one.
+        let composing = (window.firstResponder as? NSTextView)?.hasMarkedText() == true
+        if takesModeKeys, !composing,
+           let which = AskSwitch.pressed(keyCode: event.keyCode, flags: flags, isTyping: model.mode == .typing,
+                                         textIsEmpty: model.text.isEmpty) {
+            model.flip(which)
+            return true
+        }
         switch Int(event.keyCode) {
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            // Return while an input method is composing (Japanese, Chinese) confirms the
-            // characters instead of sending.
-            let composing = (window.firstResponder as? NSTextView)?.hasMarkedText() == true
             guard !flags.contains(.shift), !composing else { return false }
             onSend?()
             return true

@@ -19,7 +19,7 @@ extension AppController {
         agent = AgentController(surface: panel)
         askSession = AskSession(
             mic: self,
-            composer: AskWindows(ask: composer, agent: panel),
+            composer: AskWindows(ask: composer, agent: panel, answer: ask.boxHost),
             answers: ask,
             transcribe: rawTranscribe,
             canOpen: { [weak self] in self?.askCanOpen() ?? false },
@@ -30,6 +30,12 @@ extension AppController {
         askSession.onPhaseChange = { [weak self] _ in self?.updateAskEscape() }
         ask.onChange = { [weak self] in self?.updateAskEscape() }
         ask.onOpenChats = { [weak self] in self?.showAskChats() }
+        // The resting box under a conversation, and Next chat under a zero-memory answer.
+        ask.onAskAgain = { [weak self] in self?.askSession.openForTyping() }
+        ask.onNewChat = { [weak self] in
+            self?.ask.startNewChat()
+            self?.askSession.openForTyping()
+        }
         let openChats: () -> Void = { [weak self] in
             self?.askSession.closeKeepingDraft()
             self?.showAskChats()
@@ -92,6 +98,7 @@ extension AppController {
         askHotkeyMonitor?.stopMonitoring()
         askHotkeyMonitor = nil
         ask.updateCloseHint(askCloseHint)
+        ask.updateReplyHint("\(askKeyName) to reply")
         askSession.keyName = askKeyName
         let askKey = AskKeyChoice.effectiveHotkey(ask: settings.askKey, dictation: settings.hotkey)
         let modeKeys = CommandTap.keys(askKey: askKey, dictationKey: settings.hotkey)
@@ -132,6 +139,8 @@ extension AppController {
     /// From the Chats window: the next question joins that chat, and the Ask window opens
     /// over the app that was in front, ready for typing.
     private func continueAskChat(_ id: AskChat.ID) {
+        // An answer window still showing another chat would be the wrong one to write under.
+        ask.dismiss()
         ask.chats.continueChat(id)
         askChats.close()
         NSApp.deactivate()

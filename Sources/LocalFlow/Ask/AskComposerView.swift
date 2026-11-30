@@ -55,6 +55,7 @@ struct AskComposerView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(AnswerView.secondary)
             InstantBadge(model: model)
+            SwitchChips(model: model)
             Spacer()
             switch model.mode {
             case .voice: WaveformView(level: model.level)

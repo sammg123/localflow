@@ -240,35 +240,14 @@ struct AnswerView: View {
 
     private var transcriptText: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(model.earlier) { turn in
-                questionRow(turn.question)
-                answerBlocks(turn.answer)
-            }
+            // On their own, so the words arriving below don't lay them all out again.
+            EarlierTurns(turns: model.earlier).equatable()
             if !model.question.isEmpty {
-                questionRow(model.question).id(Self.newestID)
+                AnswerBlocks.question(model.question).id(Self.newestID)
                 if model.phase == .answering || model.phase == .done { answerBlocks(model.answer) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// What the user asked, set to the right like a sent message.
-    private func questionRow(_ question: String) -> some View {
-        Text(question)
-            .font(.system(size: 14))
-            .lineSpacing(2)
-            .foregroundStyle(Self.primary)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.white.opacity(0.1))
-            )
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, 48)
-            .accessibilityLabel("You asked: \(question)")
     }
 
     /// Where a conversation carries on once the box has closed: a click (or the Ask key)
@@ -388,39 +367,7 @@ struct AnswerView: View {
 
     private var answerText: some View { answerBlocks(model.answer) }
 
-    private func answerBlocks(_ answer: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(AnswerFormatter.segments(answer).enumerated()), id: \.offset) { _, segment in
-                segmentView(segment)
-            }
-        }
-        // Drag over words to copy them; the panel takes the keyboard for Cmd+C then.
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder
-    private func segmentView(_ segment: AnswerFormatter.Segment) -> some View {
-        switch segment {
-        case .prose(let text):
-            Text(Self.inlineMarkdown(text))
-                .font(.system(size: 15))
-                .lineSpacing(3)
-                .foregroundStyle(Self.primary)
-                .fixedSize(horizontal: false, vertical: true)
-        case .code(let code):
-            Text(code)
-                .font(.system(size: 12.5, design: .monospaced))
-                .foregroundStyle(Self.primary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.white.opacity(0.07))
-                )
-        }
-    }
+    private func answerBlocks(_ answer: String) -> some View { AnswerBlocks.answer(answer) }
 
     private func iconButton(_ symbol: String, label: String, help: String? = nil, action: @escaping () -> Void) -> some View {
         WindowIconButton(symbol: symbol, label: label, help: help, action: action)
@@ -435,5 +382,76 @@ struct AnswerView: View {
         let linked = attributed.runs.filter { $0.link != nil }.map(\.range)
         for range in linked { attributed[range].link = nil }
         return attributed
+    }
+}
+
+/// What was said before the newest question. Equatable, so it's laid out again only
+/// when the turns change, not for every word of the answer arriving under it.
+struct EarlierTurns: View, Equatable {
+    let turns: [AnswerTurn]
+
+    var body: some View {
+        ForEach(turns) { turn in
+            AnswerBlocks.question(turn.question)
+            AnswerBlocks.answer(turn.answer)
+        }
+    }
+}
+
+/// How a question and an answer are drawn in the answer window.
+@MainActor
+enum AnswerBlocks {
+    /// What the user asked, set to the right like a sent message.
+    static func question(_ question: String) -> some View {
+        Text(question)
+            .font(.system(size: 14))
+            .lineSpacing(2)
+            .foregroundStyle(AnswerView.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(0.1))
+            )
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 48)
+            .accessibilityLabel("You asked: \(question)")
+    }
+
+    /// The model's words: prose, and code in its own blocks.
+    static func answer(_ answer: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(AnswerFormatter.segments(answer).enumerated()), id: \.offset) { _, segment in
+                block(segment)
+            }
+        }
+        // Drag over words to copy them; the panel takes the keyboard for Cmd+C then.
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private static func block(_ segment: AnswerFormatter.Segment) -> some View {
+        switch segment {
+        case .prose(let text):
+            Text(AnswerView.inlineMarkdown(text))
+                .font(.system(size: 15))
+                .lineSpacing(3)
+                .foregroundStyle(AnswerView.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        case .code(let code):
+            Text(code)
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(AnswerView.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.white.opacity(0.07))
+                )
+        }
     }
 }

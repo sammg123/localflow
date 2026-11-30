@@ -81,6 +81,8 @@ final class AnswerPanel: BoxHost {
     /// Ask's box, while it's open in the window.
     private var input: ComposerModel?
     private var keys: ComposerKeys?
+    /// What the view is given while no box is open in the window.
+    private let noInput = ComposerModel()
     /// Where the pointer and the conversation's height were when the grabber was grabbed.
     private var resize: (pointerY: CGFloat, height: CGFloat)?
     private let savedHeight: @MainActor () -> Double
@@ -153,7 +155,7 @@ final class AnswerPanel: BoxHost {
         hosting.rootView = AnswerView(
             model: model,
             closeHint: closeHint,
-            input: input ?? ComposerModel(),
+            input: input ?? noInput,
             showsInput: input != nil,
             replyHint: replyHint,
             conversationCloseHint: conversationCloseHint,
@@ -192,7 +194,7 @@ final class AnswerPanel: BoxHost {
     func show(question: String, earlier: [AnswerTurn], style: AnswerStyle, on screen: NSScreen?) {
         let joins = panel.isVisible && !isMinimized && style == .conversation && model.style == .conversation
         model.begin(question: question, earlier: earlier, style: style, keepingLayout: joins)
-        guard !joins else { return }
+        guard !joins else { return fit() }
         self.screen = screen
         model.transcriptHeight = TranscriptHeight.saved(savedHeight(), limit: heightLimit)
         isMinimized = false
@@ -266,6 +268,7 @@ final class AnswerPanel: BoxHost {
     /// keyboard and sits over everything (the screenshot-mode canvas included) until the
     /// box closes. A tucked-away conversation comes back for it.
     func showInput(_ input: ComposerModel, on screen: NSScreen?, inPlace: Bool) {
+        endInput() // a box already open here gives up its keys first
         self.input = input
         drag = nil
         resize = nil

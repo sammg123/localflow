@@ -59,7 +59,7 @@ extension ScreenGlow: ListeningIndicator {}
 @MainActor
 final class AskController {
     typealias ScreenCapture = @MainActor (NSScreen?) async throws -> Data
-    typealias RegionCapture = @MainActor (ScreenRegion) async throws -> Data
+    typealias PartCapture = @MainActor (ScreenRegion) async throws -> Data
 
     /// What a question is answered from.
     private enum Look {
@@ -91,7 +91,7 @@ final class AskController {
     /// The screenshot-mode canvas, where the part Ask may see is dragged out.
     private let picker: RegionPicking
     private let captureScreen: ScreenCapture
-    private let captureRegion: RegionCapture
+    private let captureRegion: PartCapture
     /// How many of the current chat's turns a follow-up carries (read per ask).
     private let memoryLimit: @MainActor () -> Int
     /// LocalFlow's memory files, read fresh for every question; none in most tests.
@@ -138,7 +138,7 @@ final class AskController {
          indicator: ListeningIndicator? = nil,
          picker: RegionPicking? = nil,
          capture: @escaping ScreenCapture = AskController.captureDisplay,
-         captureRegion: @escaping RegionCapture = { try await ScreenCapturer.capturePNG(region: $0) },
+         captureRegion: @escaping PartCapture = { try await ScreenCapturer.capturePNG(region: $0) },
          memoryLimit: @escaping @MainActor () -> Int = { Settings.shared.askMemoryTurns },
          memory: FlowMemory? = nil,
          chats: AskChatStore? = nil,
@@ -346,6 +346,34 @@ final class AskController {
         if wasActive { onChange?() }
     }
 
+    /// The picture a question goes with: the display, the dragged part of one, or none.
+    private func picture(for look: Look) async throws -> Data? {
+        switch look {
+        case .screen: return try await captureScreen(screen)
+        case .region(let region): return try await captureRegion(region)
+        case .nothing: return nil
+        }
+    }
+
+    /// What the model is sent. With zero memory that's the question (and its picture)
+    /// alone: none of the chat, none of the memory files.
+    private func request(question: String, png: Data?, sight: AskSight, isFresh: Bool) -> OllamaChatBody {
+        let history = isFresh ? []
+            : AskMemory.fitting(chats.memory(limit: memoryLimit()), budget: AskLimits.historyBudget)
+        return OllamaChatBody.ask(model: settings.effectiveAskModel, question: question,
+                                  imageBase64: png?.base64EncodedString(), sight: sight, history: history,
+                                  memory: isFresh ? "" : flowMemory?.promptSection(for: .ask) ?? "")
+    }
+
+    /// A finished answer goes in the chat it was asked in, and its notes in the memory
+    /// files. Never called with zero memory on.
+    private func keep(question: String, reply: (visible: String, notes: [RememberTags.Note]), askedIn: AskChat.ID?, epoch: Int) {
+        chats.record(question: question, answer: reply.visible, in: askedIn, joinsConversation: epoch == memoryEpoch)
+        // The chat just added to is the first in the log.
+        if epoch == memoryEpoch { shownChat = chats.log.chats.first?.id }
+        flowMemory?.remember(RememberTags.allowed(reply.notes, question: question))
+    }
+
     /// - Parameter isFresh: zero memory. Nothing earlier goes along (no chat, no memory
     ///   files) and nothing is kept (no chat log, no notes).
     private func respond(question: String, generation: Int, look: Look, isFresh: Bool) async {
@@ -364,11 +392,7 @@ final class AskController {
 
         let png: Data?
         do {
-            switch look {
-            case .screen: png = try await captureScreen(screen)
-            case .region(let region): png = try await captureRegion(region)
-            case .nothing: png = nil
-            }
+            png = try await picture(for: look)
         } catch {
             FlowLog.shared.write("ask screen capture failed: \(error.localizedDescription)")
             fail((error as? AskError)?.message ?? AskError.screenCaptureFailed(error.localizedDescription).message)
@@ -377,11 +401,7 @@ final class AskController {
         guard isCurrent() else { return }
         model.phase = .thinking
 
-        let history = isFresh ? []
-            : AskMemory.fitting(chats.memory(limit: memoryLimit()), budget: AskLimits.historyBudget)
-        let body = OllamaChatBody.ask(model: settings.effectiveAskModel, question: question,
-                                      imageBase64: png?.base64EncodedString(), sight: look.sight, history: history,
-                                      memory: isFresh ? "" : flowMemory?.promptSection(for: .ask) ?? "")
+        let body = request(question: question, png: png, sight: look.sight, isFresh: isFresh)
         var firstToken: Duration?
         // Everything the engine sent, remember tags included; the bubble shows it without them.
         var raw = ""
@@ -403,13 +423,7 @@ final class AskController {
                 return
             }
             model.phase = .done
-            if !isFresh {
-                chats.record(question: question, answer: reply.visible, in: askedIn,
-                             joinsConversation: epoch == memoryEpoch)
-                // The chat just added to is the first in the log.
-                if epoch == memoryEpoch { shownChat = chats.log.chats.first?.id }
-                flowMemory?.remember(RememberTags.allowed(reply.notes, question: question))
-            }
+            if !isFresh { keep(question: question, reply: reply, askedIn: askedIn, epoch: epoch) }
             FlowLog.shared.write("ask answered: question \(question.count) chars, image \((png?.count ?? 0) / 1024) KB, "
                 + "first token \(firstToken.map { "\($0)" } ?? "-"), \(model.answer.count) chars in \(started.duration(to: .now))")
         } catch {

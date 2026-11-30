@@ -150,7 +150,9 @@ extension AppController {
     /// From the Chats window: the next question joins that chat, and the Ask window opens
     /// over the app that was in front, ready for typing.
     private func continueAskChat(_ id: AskChat.ID) {
-        // An answer window still showing another chat would be the wrong one to write under.
+        // An answer window still showing another chat would be the wrong one to write
+        // under; a box open in it (or anywhere) closes first, keeping its words.
+        if askSession.phase.isOpen { askSession.closeKeepingDraft() }
         ask.dismiss()
         ask.chats.continueChat(id)
         askChats.close()

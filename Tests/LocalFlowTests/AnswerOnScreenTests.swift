@@ -251,6 +251,38 @@ struct AnswerOnScreenTests {
         #expect(panel.frame.height > 120)
     }
 
+    @Test("in Ask Chats, the bar under a chat carries it on: a click anywhere on it says to continue that chat")
+    func chatsContinueBar() throws {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        let chat = AskChat(id: UUID(), turns: [
+            AskChatTurn(question: "What does the payoff table say?", answer: "There is one: **(D,R)**.", askedAt: Date()),
+        ])
+        var continues = 0
+        let size = NSSize(width: 640, height: 360)
+        let screen = try #require(NSScreen.main).visibleFrame
+        let panel = NSPanel(contentRect: NSRect(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2,
+                                                width: size.width, height: size.height),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .floating
+        panel.contentView = FirstClickHostingView(rootView: AskChatDetail(chat: chat, onContinue: { continues += 1 })
+            .frame(width: size.width, height: size.height))
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+        events.pump(0.5)
+        let frame = panel.frame
+
+        // The bar: 12 pt from the bottom, 40 pt tall, 28 pt in from the left.
+        events.click(NSPoint(x: frame.minX + 28 + 60, y: frame.minY + 12 + 20), in: panel)
+        #expect(continues == 1)
+        events.click(NSPoint(x: frame.minX + 28 + 400, y: frame.minY + 12 + 6), in: panel)
+        #expect(continues == 2)
+
+        // Up in the chat itself, a click reads and selects; it doesn't continue.
+        events.click(NSPoint(x: frame.minX + 200, y: frame.maxY - 60), in: panel)
+        #expect(continues == 2)
+    }
+
     // MARK: - Helpers
 
     private func shown() throws -> (AnswerPanel, NSWindow, NSScreen) {

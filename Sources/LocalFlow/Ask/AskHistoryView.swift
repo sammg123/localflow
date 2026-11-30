@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Every Ask chat, newest first and grouped by day, searchable by anything said in it.
 /// A chat opens in full on the right, where it can be copied, picked back up or deleted.
+/// Picking one back up is never more than a click away: the bar under the chat, a
+/// double-click (or Return) on it in the list, the toolbar, or the right-click menu.
 struct AskHistoryView: View {
     @ObservedObject var store: AskChatStore
     @Binding var selection: AskChat.ID?
@@ -20,7 +22,7 @@ struct AskHistoryView: View {
                 .navigationSplitViewColumnWidth(min: 230, ideal: 280, max: 380)
         } detail: {
             if let chat = selected {
-                AskChatDetail(chat: chat)
+                AskChatDetail(chat: chat, onContinue: { onContinue(chat.id) })
                     .navigationTitle(chat.title)
                     .toolbar { actions(for: chat) }
             } else {
@@ -70,12 +72,16 @@ struct AskHistoryView: View {
                 ForEach(AskChatGroups.grouped(visible)) { group in
                     Section(group.title) {
                         ForEach(group.chats) { chat in
-                            row(chat)
-                                .tag(chat.id)
-                                .contextMenu { menu(for: chat) }
+                            row(chat).tag(chat.id)
                         }
                     }
                 }
+            }
+            // A double-click or Return on a chat carries it on in the Ask window.
+            .contextMenu(forSelectionType: AskChat.ID.self) { ids in
+                if let chat = visible.first(where: { ids.contains($0.id) }) { menu(for: chat) }
+            } primaryAction: { ids in
+                if let id = ids.first { onContinue(id) }
             }
             .onDeleteCommand { pendingDelete = selected }
         }
@@ -111,8 +117,11 @@ struct AskHistoryView: View {
     @ToolbarContentBuilder
     private func actions(for chat: AskChat) -> some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Button("Continue in Ask", systemImage: "arrowshape.turn.up.left") { onContinue(chat.id) }
-                .help("Your next question picks this chat back up")
+            Button { onContinue(chat.id) } label: {
+                Label("Continue in Ask", systemImage: "arrowshape.turn.up.left")
+            }
+            .labelStyle(.titleAndIcon)
+            .help("Opens this chat in the Ask window, ready for your next question")
             Button("Copy Chat", systemImage: "doc.on.doc") { AskChatText.copy(chat) }
                 .help("Copy every question and answer")
             Button("Delete", systemImage: "trash") { pendingDelete = chat }
@@ -125,11 +134,51 @@ struct AskHistoryView: View {
     }
 }
 
-/// One chat in full: each question with its answer, all of it selectable.
+/// One chat in full: each question with its answer, all of it selectable, over a bar
+/// that carries the chat on in the Ask window.
 struct AskChatDetail: View {
     let chat: AskChat
+    var onContinue: () -> Void = {}
 
     var body: some View {
+        transcript.safeAreaInset(edge: .bottom, spacing: 0) { continueBar }
+    }
+
+    /// Where a reply box would be, and it leads to one: the chat opens in the Ask window
+    /// with the box ready under it.
+    private var continueBar: some View {
+        Button(action: onContinue) {
+            HStack(spacing: 10) {
+                Text("Continue this chat…")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text("Opens in Ask")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(AnswerView.askBlue)
+            }
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .frame(height: 40)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.quaternary.opacity(0.6)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.quaternary))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: 680)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
+        .accessibilityLabel("Continue this chat in Ask")
+        .accessibilityHint("Opens it in the Ask window, ready for your next question")
+        .help("Opens this chat in the Ask window, ready for your next question")
+    }
+
+    private var transcript: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 ForEach(chat.turns) { turn in

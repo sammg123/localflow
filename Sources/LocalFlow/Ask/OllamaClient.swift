@@ -250,10 +250,10 @@ enum AskError: Error, Equatable {
             return "ChatGPT answers use the Codex tool that comes with the ChatGPT app, and it isn't on this Mac. "
                 + "Install the ChatGPT app, or switch Ask to the local model in Settings."
         case .chatGPTSignedOut:
-            return "Codex isn't signed in to your ChatGPT account. Open the ChatGPT app, sign in to Codex, then ask again."
+            return "Ask isn't signed in to ChatGPT yet. Open LocalFlow Settings, click Sign in to ChatGPT, then ask again."
         case .chatGPTWorkspaceBlocked:
             return "Your ChatGPT workspace only allows Codex in the Codex app, not the command-line tool Ask uses. "
-                + "Switch Ask to the local model in Settings, or sign Codex in with a personal ChatGPT plan."
+                + "In LocalFlow Settings, click Sign in to ChatGPT and use a personal plan, or switch Ask to the local model."
         case .chatGPT(let detail):
             return "ChatGPT failed: \(detail)"
         case .claudeMissing:

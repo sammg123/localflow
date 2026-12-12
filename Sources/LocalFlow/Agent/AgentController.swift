@@ -180,7 +180,8 @@ final class AgentController {
         displayID = displayIDFor(self.screen)
         let session = makeSession(Settings.shared.effectiveAgentModel, displayID,
                                   AgentRunOptions(appendPrompt: AgentInvocation.prompt(memory: memory()),
-                                                  servers: connectorServers))
+                                                  servers: connectorServers,
+                                                  backend: Settings.shared.agentBackend))
         self.session = session
         openTurns = 1
         model.start(task: task)

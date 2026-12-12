@@ -60,7 +60,7 @@ final class AgentRunner: @unchecked Sendable {
 
     init(executable: String? = ClaudeInvocation.locate(), model: String, options: AgentRunOptions = AgentRunOptions(),
          displayID: UInt32, mcpExecutable: String = Bundle.main.executablePath ?? "", home: String = NSHomeDirectory(),
-         configDirectory: String = ClaudeInvocation.configDirectory(), sessionLimit: Duration = sessionLimit,
+         configDirectory: String? = nil, sessionLimit: Duration = sessionLimit,
          closeGrace: Duration = closeGrace, log: @escaping @Sendable (String) -> Void = { FlowLog.shared.write($0) }) {
         (events, continuation) = AsyncStream.makeStream(of: AgentEvent.self)
         self.executable = executable
@@ -69,7 +69,7 @@ final class AgentRunner: @unchecked Sendable {
         self.displayID = displayID
         self.mcpExecutable = mcpExecutable
         self.home = home
-        self.configDirectory = configDirectory
+        self.configDirectory = configDirectory ?? options.backend.configDirectory(home: home)
         self.sessionLimit = sessionLimit
         self.closeGrace = closeGrace
         self.log = log
@@ -193,10 +193,12 @@ final class AgentRunner: @unchecked Sendable {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = AgentInvocation.arguments(model: model, effort: options.effort, mcpConfigPath: config.path,
-                                                      promptPath: prompt.path, home: home, tools: options.tools)
+                                                      promptPath: prompt.path, home: home,
+                                                      tools: options.backend.tools(options.tools))
         process.environment = AgentInvocation.environment(home: home, tmp: files.temporaryDirectory.path,
                                                           configDirectory: configDirectory,
-                                                          toolFolder: ClaudeInvocation.folder(of: executable))
+                                                          toolFolder: ClaudeInvocation.folder(of: executable),
+                                                          backend: options.backend, model: model)
         process.currentDirectoryURL = workingDirectory
         process.standardInput = input
         process.standardOutput = output
@@ -274,10 +276,11 @@ final class AgentRunner: @unchecked Sendable {
             state.fatal = .claudeOutOfUsage(resetsAt: resetsAt, detail: nil)
             return (false, true)
         case .turnFinished(let failure?, _):
-            let error = AskError.fromClaude(code: state.errorCode, text: failure)
-            if case .claudeSignedOut = error { state.fatal = error }
-            if case .claudeOutOfUsage = error { state.fatal = error }
-            if state.fatal != nil { return (false, true) }
+            let error = classify(code: state.errorCode, text: failure)
+            if Self.endsSession(error) {
+                state.fatal = error
+                return (false, true)
+            }
             state.turnActive = false
             state.errorCode = nil
         case .turnFinished:
@@ -298,7 +301,23 @@ final class AgentRunner: @unchecked Sendable {
         if let fatal { return fatal }
         if closing { return nil }
         let said = AskTool.lastLine(of: AgentFiles.tail(of: errors)) ?? AgentStream.noReason
-        return AskError.fromClaude(code: code, text: said)
+        return classify(code: code, text: said)
+    }
+
+    /// What a failure means, by where the model runs.
+    private func classify(code: String?, text: String) -> AskError {
+        switch options.backend {
+        case .claudePlan: return AskError.fromClaude(code: code, text: text)
+        case .ollama: return AskError.fromLocalAgent(text: text, model: model)
+        }
+    }
+
+    /// Failures no further turn can get past: no sign-in, no usage left, no Ollama, no model.
+    private static func endsSession(_ error: AskError) -> Bool {
+        switch error {
+        case .claudeSignedOut, .claudeOutOfUsage, .ollamaNotRunning, .modelMissing: return true
+        default: return false
+        }
     }
 
     private func finish(_ error: AskError?) {

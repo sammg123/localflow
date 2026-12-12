@@ -17,11 +17,13 @@ enum CodexInvocation {
         "in_app_browser", "computer_use", "apps", "plugins", "hooks", "image_generation", "view_image",
     ]
 
-    /// Just enough for the tool to run and find the ChatGPT sign-in; nothing else from
-    /// the app's environment (API keys, proxies, a different CODEX_HOME) is passed on.
-    static func environment(home: String = NSHomeDirectory(), tmp: String) -> [String: String] {
-        ["HOME": home, "CODEX_HOME": home + "/.codex", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-         "TMPDIR": tmp, "LANG": "en_US.UTF-8"]
+    /// Just enough for the tool to run and find the ChatGPT sign-in (`codexHome`: LocalFlow's
+    /// own once there is one, else the ChatGPT app's); nothing else from the app's
+    /// environment (API keys, proxies, a different CODEX_HOME) is passed on.
+    static func environment(home: String = NSHomeDirectory(), tmp: String,
+                            codexHome: String? = nil) -> [String: String] {
+        ["HOME": home, "CODEX_HOME": codexHome ?? ChatGPTSignIn.activeHome(home: home),
+         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": tmp, "LANG": "en_US.UTF-8"]
     }
 
     static func locate() -> String? {

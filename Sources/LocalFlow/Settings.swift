@@ -189,9 +189,14 @@ final class Settings: ObservableObject {
         didSet { defaults.set(askClaudeModel, forKey: "askClaudeModel") }
     }
 
-    /// Claude model the agent (Do it) works with. The agent always runs on Claude.
+    /// Claude model the agent (Do it) works with when it runs on Claude.
     @Published var agentModel: String {
         didSet { defaults.set(agentModel, forKey: "agentModel") }
+    }
+
+    /// Ollama model the agent works with when Ask is local; empty means Ask's own model.
+    @Published var agentLocalModel: String {
+        didSet { defaults.set(agentLocalModel, forKey: "agentLocalModel") }
     }
 
     /// The agent never stops to ask first (like Claude Code with permissions skipped).
@@ -224,12 +229,48 @@ final class Settings: ObservableObject {
     }
 
     static let defaultAskModel = AskEngine.local.defaultModel
-    static let defaultAgentModel = "claude-opus-5-5"
+    nonisolated static let defaultAgentModel = "claude-opus-5-5"
 
-    /// The agent's model, falling back to the default if the field was cleared.
+    /// Where the agent's model runs: it follows Ask's engine.
+    var agentBackend: AgentBackend { AgentBackend.for(askEngine: askEngine) }
+
+    /// The agent's model for where it runs, falling back when the field was cleared.
     var effectiveAgentModel: String {
-        let trimmed = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? Self.defaultAgentModel : trimmed
+        Self.agentModel(for: agentBackend, claude: agentModel, local: agentLocalModel,
+                        askLocal: askModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? Self.defaultAskModel : askModel)
+    }
+
+    /// Names Claude Code accepts for a Claude model besides full ids (claude-…).
+    nonisolated private static let claudeAliases: Set<String> = ["opus", "sonnet", "haiku", "fable", "opusplan", "default", "best"]
+
+    /// A Claude model by id (claude-…, or a cloud id holding one), alias, or either with a
+    /// suffix such as `[1m]`.
+    nonisolated static func isClaudeModel(_ name: String) -> Bool {
+        var lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let bracket = lower.firstIndex(of: "[") { lower = String(lower[..<bracket]) }
+        return lower.contains("claude") || claudeAliases.contains(lower)
+    }
+
+    /// The model the agent runs on `backend`. On Claude, a name that isn't a Claude model
+    /// (a local one typed in the wrong field) gives way to the default instead of failing.
+    nonisolated static func agentModel(for backend: AgentBackend, claude: String, local: String, askLocal: String) -> String {
+        switch backend {
+        case .ollama:
+            let trimmed = local.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? askLocal.trimmingCharacters(in: .whitespacesAndNewlines) : trimmed
+        case .claudePlan:
+            let trimmed = claude.trimmingCharacters(in: .whitespacesAndNewlines)
+            return isClaudeModel(trimmed) ? trimmed : defaultAgentModel
+        }
+    }
+
+    /// Before the agent could run locally there was one model field; a local model saved
+    /// there moves to the local field (once: only while that one was never saved).
+    nonisolated static func migratedAgentModels(claude: String, local: String?) -> (claude: String, local: String?) {
+        guard local == nil, !claude.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !isClaudeModel(claude) else { return (claude, local) }
+        return (defaultAgentModel, claude)
     }
 
     /// The model to send for the chosen engine, falling back to its default if the field
@@ -267,8 +308,15 @@ final class Settings: ObservableObject {
         askScreenshotMode = defaults.object(forKey: "askScreenshotMode") as? Bool ?? false
         askZeroMemory = defaults.object(forKey: "askZeroMemory") as? Bool ?? false
         askTranscriptHeight = defaults.object(forKey: "askTranscriptHeight") as? Double ?? 0
-        agentModel = defaults.string(forKey: "agentModel") ?? Self.defaultAgentModel
+        let agentModels = Self.migratedAgentModels(claude: defaults.string(forKey: "agentModel") ?? Self.defaultAgentModel,
+                                                   local: defaults.string(forKey: "agentLocalModel"))
+        agentModel = agentModels.claude
+        agentLocalModel = agentModels.local ?? ""
         agentAlwaysAllow = defaults.object(forKey: "agentAlwaysAllow") as? Bool ?? false
         hideFromCapture = CaptureShield.saved(in: defaults)
+        if let moved = agentModels.local, defaults.string(forKey: "agentLocalModel") == nil {
+            defaults.set(moved, forKey: "agentLocalModel")
+            defaults.set(agentModels.claude, forKey: "agentModel")
+        }
     }
 }

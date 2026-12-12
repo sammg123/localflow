@@ -1,19 +1,75 @@
 import Foundation
 
+/// Where the agent's model runs. Claude Code is the agent either way: its tools, LocalFlow's
+/// screen tools and the ask-first cards are the same; only the model behind it changes.
+enum AgentBackend: Sendable, Equatable {
+    /// Claude, on LocalFlow's own Claude sign-in and the user's Claude plan.
+    case claudePlan
+    /// A model in Ollama on this Mac, reached through Ollama's Claude-compatible API, so
+    /// no Claude plan is used and nothing goes to Anthropic.
+    case ollama
+
+    static let ollamaURL = "http://127.0.0.1:11434"
+
+    /// The agent follows Ask: a local Ask means a local agent. A ChatGPT plan can't run
+    /// Claude Code, so with ChatGPT the agent stays on Claude.
+    static func `for`(askEngine: AskEngine) -> AgentBackend {
+        askEngine == .local ? .ollama : .claudePlan
+    }
+
+    /// Claude Code's folder for the run. The local one is apart from the Claude sign-in,
+    /// so a local run can never fall back to the Claude account.
+    func configDirectory(home: String = NSHomeDirectory()) -> String {
+        switch self {
+        case .claudePlan: return ClaudeInvocation.configDirectory(home: home)
+        case .ollama: return home + "/Library/Application Support/LocalFlow/claude-local"
+        }
+    }
+
+    /// What Claude Code needs to reach the model. Ollama takes any token. Claude Code also
+    /// calls its smaller models on its own (subagents, summaries of fetched pages), so on
+    /// Ollama every one of them is the local `model` too, or those calls would fail.
+    func environment(model: String?) -> [String: String] {
+        switch self {
+        case .claudePlan:
+            return [:]
+        case .ollama:
+            let base = ["ANTHROPIC_BASE_URL": Self.ollamaURL, "ANTHROPIC_AUTH_TOKEN": "ollama", "ANTHROPIC_API_KEY": ""]
+            guard let model, !model.isEmpty else { return base }
+            let routed = ["ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+                          "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"]
+            return base.merging(Dictionary(uniqueKeysWithValues: routed.map { ($0, model) })) { _, new in new }
+        }
+    }
+
+    /// Claude Code's tools that work here. Web search runs on Anthropic's servers, so a
+    /// local model can't use it.
+    func tools(_ tools: [String]) -> [String] {
+        switch self {
+        case .claudePlan: return tools
+        case .ollama: return tools.filter { $0 != "WebSearch" }
+        }
+    }
+}
+
 /// What one session runs with besides the model: how hard it thinks, what it's told,
-/// which of Claude Code's tools it gets, and any connected MCP servers (by name).
+/// which of Claude Code's tools it gets, any connected MCP servers (by name), and where
+/// the model runs.
 struct AgentRunOptions: Sendable, Equatable {
     let effort: String
     let appendPrompt: String
     let tools: [String]
     let servers: [String: AgentJSON]
+    let backend: AgentBackend
 
     init(effort: String = AgentInvocation.defaultEffort, appendPrompt: String = AgentInvocation.instructions,
-         tools: [String] = AgentInvocation.tools, servers: [String: AgentJSON] = [:]) {
+         tools: [String] = AgentInvocation.tools, servers: [String: AgentJSON] = [:],
+         backend: AgentBackend = .claudePlan) {
         self.effort = effort
         self.appendPrompt = appendPrompt
         self.tools = tools
         self.servers = servers
+        self.backend = backend
     }
 }
 
@@ -82,10 +138,12 @@ enum AgentInvocation {
     /// proxies from the app's environment.
     static func environment(home: String = NSHomeDirectory(), user: String = NSUserName(), tmp: String,
                             configDirectory: String, toolFolder: String?,
-                            shell: String = loginShell()) -> [String: String] {
+                            shell: String = loginShell(), backend: AgentBackend = .claudePlan,
+                            model: String? = nil) -> [String: String] {
         let base = ClaudeInvocation.environment(home: home, user: user, tmp: tmp, configDirectory: configDirectory,
                                                 toolFolder: toolFolder)
         return base.merging(["PATH": path(home: home, toolFolder: toolFolder), "SHELL": shell]) { _, new in new }
+            .merging(backend.environment(model: model)) { _, new in new }
     }
 
     static func path(home: String, toolFolder: String?) -> String {
@@ -161,5 +219,19 @@ enum AgentInvocation {
     /// One stdin line. JSON escapes any newline inside, so the only one is at the end.
     private static func line(_ value: AgentJSON) -> Data {
         value.encoded() + Data("\n".utf8)
+    }
+}
+
+extension AskError {
+    /// From what Claude Code said when a run on a local model failed: about Ollama, never
+    /// about a Claude sign-in or plan.
+    static func fromLocalAgent(text: String, model: String) -> AskError {
+        let lower = text.lowercased()
+        let unreachable = ["econnrefused", "connection refused", "connection error", "unable to connect"]
+        if unreachable.contains(where: lower.contains) { return .ollamaNotRunning }
+        let missing = ["issue with the selected model", "may not exist", "model not found", "not found, try pulling"]
+        if missing.contains(where: lower.contains) { return .modelMissing(model) }
+        let firstLine = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
+        return .ollama(String(firstLine.trimmingCharacters(in: .whitespaces).prefix(200)))
     }
 }

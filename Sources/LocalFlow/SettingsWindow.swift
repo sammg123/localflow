@@ -111,7 +111,8 @@ struct SettingsView: View {
                 TextField("Ask model:", text: $settings.askModel, prompt: Text(Settings.defaultAskModel))
             case .chatGPT:
                 TextField("ChatGPT model:", text: $settings.askCloudModel, prompt: Text(AskEngine.chatGPT.defaultModel))
-                Text("Sends the screenshot and your question to OpenAI on your ChatGPT plan, through the Codex tool in the ChatGPT app (signed in with your ChatGPT account). Dictation still stays on this Mac.")
+                ChatGPTAccountRow()
+                Text("Sends the screenshot and your question to OpenAI on your ChatGPT plan, through the Codex tool in the ChatGPT app. Sign in to ChatGPT gives LocalFlow a sign-in of its own, so it can be a different account from the ChatGPT app's (a personal plan when the app is on a school or work one); until then Ask uses the app's. Dictation still stays on this Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             case .claude:
@@ -132,11 +133,20 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
-            TextField("Agent model:", text: $settings.agentModel, prompt: Text(Settings.defaultAgentModel))
-            if settings.askEngine != .claude { ClaudeAccountRow() }
-            Text("Tap ⌘ in the Ask window to switch to the agent (green), then Return hands it the task. It uses your Mac like Claude Code: it runs Terminal commands, reads and edits your files, and clicks and types in apps. Looking, reading and safe commands just run; anything that deletes, sends, buys, pushes, installs or uses sudo waits for your OK. ⌘I turns on Instant Edits for small UI changes. It works on your Claude plan through LocalFlow's own Claude sign-in, so screenshots and what it reads go to Anthropic.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            switch settings.agentBackend {
+            case .ollama:
+                TextField("Agent model (Ollama):", text: $settings.agentLocalModel,
+                          prompt: Text(settings.askModel.isEmpty ? Settings.defaultAskModel : settings.askModel))
+                Text("Tap ⌘ in the Ask window to switch to the agent (green), then Return hands it the task. It uses your Mac like Claude Code: it runs Terminal commands, reads and edits your files, and clicks and types in apps. Looking, reading and safe commands just run; anything that deletes, sends, buys, pushes, installs or uses sudo waits for your OK. ⌘I turns on Instant Edits for small UI changes, which always run on Claude. The agent follows Ask, so it runs on this model in Ollama on this Mac, through Claude Code's tools: no Claude plan is used, and its screenshots and what it reads go to the model on this Mac, not to Anthropic. A small model is slower and makes more mistakes than Claude, so check its work. The model needs tools (qwen3.5 and gemma4 have them).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .claudePlan:
+                TextField("Agent model:", text: $settings.agentModel, prompt: Text(Settings.defaultAgentModel))
+                if settings.askEngine != .claude { ClaudeAccountRow() }
+                Text("Tap ⌘ in the Ask window to switch to the agent (green), then Return hands it the task. It uses your Mac like Claude Code: it runs Terminal commands, reads and edits your files, and clicks and types in apps. Looking, reading and safe commands just run; anything that deletes, sends, buys, pushes, installs or uses sudo waits for your OK. ⌘I turns on Instant Edits for small UI changes, which always run on Claude. It works on your Claude plan through LocalFlow's own Claude sign-in, so screenshots and what it reads go to Anthropic.\(settings.askEngine == .chatGPT ? " A ChatGPT plan can't run the agent, so it uses Claude; switch Ask to the local model to run it in Ollama instead." : " To run it on a model in Ollama instead, switch Ask to the local model.")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             HStack {
                 Text("Memory:")
                 Button("localflow.md") { Self.openMemory(\.instructionsURL) }

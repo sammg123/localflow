@@ -37,6 +37,8 @@ enum AskEngine: String, CaseIterable, Identifiable {
     case chatGPT
     /// Claude on the user's own plan, through Claude Code signed in just for LocalFlow.
     case claude
+    /// The user's own API key (Anthropic, OpenAI and others), paid per question.
+    case api
 
     var id: String { rawValue }
 
@@ -45,6 +47,7 @@ enum AskEngine: String, CaseIterable, Identifiable {
         case .local: return "Local model (Ollama)"
         case .chatGPT: return "ChatGPT (your subscription)"
         case .claude: return "Claude (your Claude plan)"
+        case .api: return "API key (pay as you go)"
         }
     }
 
@@ -53,6 +56,7 @@ enum AskEngine: String, CaseIterable, Identifiable {
         case .local: return "qwen3.5:9b"
         case .chatGPT: return "gpt-6-sol"
         case .claude: return "claude-sonnet-5-5"
+        case .api: return APIProvider.anthropicFallbackModel
         }
     }
 }
@@ -194,6 +198,21 @@ final class Settings: ObservableObject {
         didSet { defaults.set(agentModel, forKey: "agentModel") }
     }
 
+    /// Whose API key Ask is on (the key itself is in the Keychain).
+    @Published var askAPIProvider: APIProvider? {
+        didSet { defaults.set(askAPIProvider?.rawValue, forKey: "askAPIProvider") }
+    }
+
+    /// The model Ask (and, on an Anthropic key, the agent) uses on the API key.
+    @Published var askAPIModel: String {
+        didSet { defaults.set(askAPIModel, forKey: "askAPIModel") }
+    }
+
+    /// The provider's model list as last read, so the picker has it before it's read again.
+    @Published var askAPIModels: [String] {
+        didSet { defaults.set(askAPIModels, forKey: "askAPIModels") }
+    }
+
     /// Ollama model the agent works with when Ask is local; empty means Ask's own model.
     @Published var agentLocalModel: String {
         didSet { defaults.set(agentLocalModel, forKey: "agentLocalModel") }
@@ -232,13 +251,14 @@ final class Settings: ObservableObject {
     nonisolated static let defaultAgentModel = "claude-opus-5-5"
 
     /// Where the agent's model runs: it follows Ask's engine.
-    var agentBackend: AgentBackend { AgentBackend.for(askEngine: askEngine) }
+    var agentBackend: AgentBackend { AgentBackend.for(askEngine: askEngine, apiProvider: askAPIProvider) }
 
     /// The agent's model for where it runs, falling back when the field was cleared.
     var effectiveAgentModel: String {
         Self.agentModel(for: agentBackend, claude: agentModel, local: agentLocalModel,
                         askLocal: askModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            ? Self.defaultAskModel : askModel)
+                            ? Self.defaultAskModel : askModel,
+                        api: askAPIModel)
     }
 
     /// Names Claude Code accepts for a Claude model besides full ids (claude-…).
@@ -254,8 +274,12 @@ final class Settings: ObservableObject {
 
     /// The model the agent runs on `backend`. On Claude, a name that isn't a Claude model
     /// (a local one typed in the wrong field) gives way to the default instead of failing.
-    nonisolated static func agentModel(for backend: AgentBackend, claude: String, local: String, askLocal: String) -> String {
+    nonisolated static func agentModel(for backend: AgentBackend, claude: String, local: String, askLocal: String,
+                                       api: String = "") -> String {
         switch backend {
+        case .anthropicAPI:
+            let trimmed = api.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? APIProvider.anthropicFallbackModel : trimmed
         case .ollama:
             let trimmed = local.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? askLocal.trimmingCharacters(in: .whitespacesAndNewlines) : trimmed
@@ -281,6 +305,7 @@ final class Settings: ObservableObject {
         case .local: typed = askModel
         case .chatGPT: typed = askCloudModel
         case .claude: typed = askClaudeModel
+        case .api: typed = askAPIModel
         }
         let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? askEngine.defaultModel : trimmed
@@ -313,6 +338,9 @@ final class Settings: ObservableObject {
         agentModel = agentModels.claude
         agentLocalModel = agentModels.local ?? ""
         agentAlwaysAllow = defaults.object(forKey: "agentAlwaysAllow") as? Bool ?? false
+        askAPIProvider = defaults.string(forKey: "askAPIProvider").flatMap(APIProvider.init(rawValue:))
+        askAPIModel = defaults.string(forKey: "askAPIModel") ?? ""
+        askAPIModels = defaults.stringArray(forKey: "askAPIModels") ?? []
         hideFromCapture = CaptureShield.saved(in: defaults)
         if let moved = agentModels.local, defaults.string(forKey: "agentLocalModel") == nil {
             defaults.set(moved, forKey: "agentLocalModel")

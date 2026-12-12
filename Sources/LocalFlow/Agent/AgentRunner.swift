@@ -24,6 +24,8 @@ final class AgentRunner: @unchecked Sendable {
     private let mcpExecutable: String
     private let home: String
     private let configDirectory: String
+    /// Where the API key is read from, for a run on the user's own Anthropic key.
+    private let apiKeys: APIKeyStore
     private let sessionLimit: Duration
     private let closeGrace: Duration
     private let log: @Sendable (String) -> Void
@@ -60,7 +62,8 @@ final class AgentRunner: @unchecked Sendable {
 
     init(executable: String? = ClaudeInvocation.locate(), model: String, options: AgentRunOptions = AgentRunOptions(),
          displayID: UInt32, mcpExecutable: String = Bundle.main.executablePath ?? "", home: String = NSHomeDirectory(),
-         configDirectory: String? = nil, sessionLimit: Duration = sessionLimit,
+         configDirectory: String? = nil, apiKeys: APIKeyStore = KeychainAPIKeyStore(),
+         sessionLimit: Duration = sessionLimit,
          closeGrace: Duration = closeGrace, log: @escaping @Sendable (String) -> Void = { FlowLog.shared.write($0) }) {
         (events, continuation) = AsyncStream.makeStream(of: AgentEvent.self)
         self.executable = executable
@@ -70,6 +73,7 @@ final class AgentRunner: @unchecked Sendable {
         self.mcpExecutable = mcpExecutable
         self.home = home
         self.configDirectory = configDirectory ?? options.backend.configDirectory(home: home)
+        self.apiKeys = apiKeys
         self.sessionLimit = sessionLimit
         self.closeGrace = closeGrace
         self.log = log
@@ -100,6 +104,9 @@ final class AgentRunner: @unchecked Sendable {
         }
         guard AskTool.isValidModel(model) else { return finish(.claude("the model name in Settings (\(model)) isn't valid")) }
         guard AskTool.isValidModel(options.effort) else { return finish(.claude("the effort setting (\(options.effort)) isn't valid")) }
+        if options.backend == .anthropicAPI, apiKeys.key().map({ APIProvider.detect(key: $0) }) != .anthropic {
+            return finish(.apiKeyMissing)
+        }
         log("agent: starting")
         // Folders and files are set up off the caller's thread, which is usually the main one.
         Task.detached {
@@ -198,7 +205,8 @@ final class AgentRunner: @unchecked Sendable {
         process.environment = AgentInvocation.environment(home: home, tmp: files.temporaryDirectory.path,
                                                           configDirectory: configDirectory,
                                                           toolFolder: ClaudeInvocation.folder(of: executable),
-                                                          backend: options.backend, model: model)
+                                                          backend: options.backend, model: model,
+                                                          apiKey: options.backend == .anthropicAPI ? apiKeys.key() : nil)
         process.currentDirectoryURL = workingDirectory
         process.standardInput = input
         process.standardOutput = output
@@ -307,7 +315,7 @@ final class AgentRunner: @unchecked Sendable {
     /// What a failure means, by where the model runs.
     private func classify(code: String?, text: String) -> AskError {
         switch options.backend {
-        case .claudePlan: return AskError.fromClaude(code: code, text: text)
+        case .claudePlan, .anthropicAPI: return AskError.fromClaude(code: code, text: text)
         case .ollama: return AskError.fromLocalAgent(text: text, model: model)
         }
     }
@@ -315,7 +323,7 @@ final class AgentRunner: @unchecked Sendable {
     /// Failures no further turn can get past: no sign-in, no usage left, no Ollama, no model.
     private static func endsSession(_ error: AskError) -> Bool {
         switch error {
-        case .claudeSignedOut, .claudeOutOfUsage, .ollamaNotRunning, .modelMissing: return true
+        case .claudeSignedOut, .claudeOutOfUsage, .ollamaNotRunning, .modelMissing, .apiKeyMissing: return true
         default: return false
         }
     }

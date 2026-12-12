@@ -84,6 +84,7 @@ final class AskController {
         case .local: return OllamaClient()
         case .chatGPT: return CodexClient(model: settings.effectiveAskModel)
         case .claude: return ClaudeClient(model: settings.effectiveAskModel)
+        case .api: return APIClient(provider: settings.askAPIProvider, model: settings.effectiveAskModel)
         }
     }
     private let answerPanel: AnswerSurface

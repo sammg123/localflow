@@ -115,6 +115,8 @@ struct SettingsView: View {
                 Text("Sends the screenshot and your question to OpenAI on your ChatGPT plan, through the Codex tool in the ChatGPT app. Sign in to ChatGPT gives LocalFlow a sign-in of its own, so it can be a different account from the ChatGPT app's (a personal plan when the app is on a school or work one); until then Ask uses the app's. Dictation still stays on this Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            case .api:
+                APIKeySection()
             case .claude:
                 TextField("Claude model:", text: $settings.askClaudeModel, prompt: Text(AskEngine.claude.defaultModel))
                 ClaudeAccountRow()
@@ -138,6 +140,10 @@ struct SettingsView: View {
                 TextField("Agent model (Ollama):", text: $settings.agentLocalModel,
                           prompt: Text(settings.askModel.isEmpty ? Settings.defaultAskModel : settings.askModel))
                 Text("Tap ⌘ in the Ask window to switch to the agent (green), then Return hands it the task. It uses your Mac like Claude Code: it runs Terminal commands, reads and edits your files, and clicks and types in apps. Looking, reading and safe commands just run; anything that deletes, sends, buys, pushes, installs or uses sudo waits for your OK. ⌘I turns on Instant Edits for small UI changes, which always run on Claude. The agent follows Ask, so it runs on this model in Ollama on this Mac, through Claude Code's tools: no Claude plan is used, and its screenshots and what it reads go to the model on this Mac, not to Anthropic. A small model is slower and makes more mistakes than Claude, so check its work. The model needs tools (qwen3.5 and gemma4 have them).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case .anthropicAPI:
+                Text("Tap ⌘ in the Ask window to switch to the agent (green), then Return hands it the task. It uses your Mac like Claude Code: it runs Terminal commands, reads and edits your files, and clicks and types in apps. Looking, reading and safe commands just run; anything that deletes, sends, buys, pushes, installs or uses sudo waits for your OK. It runs on your Anthropic API key with \(settings.effectiveAgentModel), billed per use to that account, not on a Claude plan; screenshots and what it reads go to Anthropic. ⌘I Instant Edits still run on your Claude plan.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             case .claudePlan:

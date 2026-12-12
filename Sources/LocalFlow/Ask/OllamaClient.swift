@@ -211,6 +211,12 @@ enum AskError: Error, Equatable {
     /// Claude failed before saying anything while being asked to continue or start a
     /// kept conversation. The question can still be asked another way.
     case claudeConversation(String)
+    /// Ask is on an API key but none is saved (or it isn't the provider's anymore).
+    case apiKeyMissing
+    /// The provider (by name) turned the key down.
+    case apiKeyRejected(String)
+    /// The provider's own words about a failed answer.
+    case api(String)
 
     /// The kind of failure, for the log. Never the text inside it, which can echo what
     /// the user asked.
@@ -230,6 +236,9 @@ enum AskError: Error, Equatable {
         case .claudeOutOfUsage: return "claudeOutOfUsage"
         case .claude: return "claude"
         case .claudeConversation: return "claudeConversation"
+        case .apiKeyMissing: return "apiKeyMissing"
+        case .apiKeyRejected: return "apiKeyRejected"
+        case .api: return "api"
         }
     }
 
@@ -268,6 +277,12 @@ enum AskError: Error, Equatable {
                 + " Ask again after it resets, or switch Ask to the local model in Settings."
         case .claude(let detail), .claudeConversation(let detail):
             return "Claude failed: \(detail)"
+        case .apiKeyMissing:
+            return "Ask has no API key yet. Open LocalFlow Settings, paste your key under Ask, press Save, then ask again."
+        case .apiKeyRejected(let provider):
+            return "\(provider) turned the API key down. Check it in your \(provider) account, then paste it again in LocalFlow Settings."
+        case .api(let detail):
+            return "The API failed: \(detail)"
         }
     }
 

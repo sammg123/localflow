@@ -8,13 +8,21 @@ enum AgentBackend: Sendable, Equatable {
     /// A model in Ollama on this Mac, reached through Ollama's Claude-compatible API, so
     /// no Claude plan is used and nothing goes to Anthropic.
     case ollama
+    /// Claude on the user's own Anthropic API key, paid per use, apart from any Claude plan.
+    case anthropicAPI
 
     static let ollamaURL = "http://127.0.0.1:11434"
 
     /// The agent follows Ask: a local Ask means a local agent. A ChatGPT plan can't run
     /// Claude Code, so with ChatGPT the agent stays on Claude.
-    static func `for`(askEngine: AskEngine) -> AgentBackend {
-        askEngine == .local ? .ollama : .claudePlan
+    /// On an API key, the agent runs on it only when it's Anthropic's: Claude Code can't
+    /// use another provider's.
+    static func `for`(askEngine: AskEngine, apiProvider: APIProvider? = nil) -> AgentBackend {
+        switch askEngine {
+        case .local: return .ollama
+        case .api: return apiProvider == .anthropic ? .anthropicAPI : .claudePlan
+        case .claude, .chatGPT: return .claudePlan
+        }
     }
 
     /// Claude Code's folder for the run. The local one is apart from the Claude sign-in,
@@ -23,16 +31,21 @@ enum AgentBackend: Sendable, Equatable {
         switch self {
         case .claudePlan: return ClaudeInvocation.configDirectory(home: home)
         case .ollama: return home + "/Library/Application Support/LocalFlow/claude-local"
+        case .anthropicAPI: return home + "/Library/Application Support/LocalFlow/claude-api"
         }
     }
 
     /// What Claude Code needs to reach the model. Ollama takes any token. Claude Code also
     /// calls its smaller models on its own (subagents, summaries of fetched pages), so on
     /// Ollama every one of them is the local `model` too, or those calls would fail.
-    func environment(model: String?) -> [String: String] {
+    func environment(model: String?, apiKey: String? = nil) -> [String: String] {
         switch self {
         case .claudePlan:
             return [:]
+        case .anthropicAPI:
+            // The scrub keeps the key out of every command, hook and MCP server Claude Code
+            // starts, so nothing on the screen can get the agent to print or send it.
+            return ["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"].merging(apiKey.map { ["ANTHROPIC_API_KEY": $0] } ?? [:]) { _, new in new }
         case .ollama:
             let base = ["ANTHROPIC_BASE_URL": Self.ollamaURL, "ANTHROPIC_AUTH_TOKEN": "ollama", "ANTHROPIC_API_KEY": ""]
             guard let model, !model.isEmpty else { return base }
@@ -46,7 +59,7 @@ enum AgentBackend: Sendable, Equatable {
     /// local model can't use it.
     func tools(_ tools: [String]) -> [String] {
         switch self {
-        case .claudePlan: return tools
+        case .claudePlan, .anthropicAPI: return tools
         case .ollama: return tools.filter { $0 != "WebSearch" }
         }
     }
@@ -139,11 +152,11 @@ enum AgentInvocation {
     static func environment(home: String = NSHomeDirectory(), user: String = NSUserName(), tmp: String,
                             configDirectory: String, toolFolder: String?,
                             shell: String = loginShell(), backend: AgentBackend = .claudePlan,
-                            model: String? = nil) -> [String: String] {
+                            model: String? = nil, apiKey: String? = nil) -> [String: String] {
         let base = ClaudeInvocation.environment(home: home, user: user, tmp: tmp, configDirectory: configDirectory,
                                                 toolFolder: toolFolder)
         return base.merging(["PATH": path(home: home, toolFolder: toolFolder), "SHELL": shell]) { _, new in new }
-            .merging(backend.environment(model: model)) { _, new in new }
+            .merging(backend.environment(model: model, apiKey: apiKey)) { _, new in new }
     }
 
     static func path(home: String, toolFolder: String?) -> String {
